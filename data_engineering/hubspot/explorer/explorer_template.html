@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<!-- Fonts, icons and Chart.js load from CDNs. No data is sent anywhere: the data is embedded below. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&family=Manrope:wght@400;500;600;700&family=Chivo+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+/* ---- Cloudstaff Design System tokens (assets/tokens.css, inlined at build time) ---- */
+/*__TOKENS__*/
+
+/* ---- Dashboard layout (uses design-system tokens only) ---- */
+*{box-sizing:border-box}
+body{margin:0;background:var(--color-surface-page);color:var(--color-text-base-primary);font-family:var(--font-family-body);font-size:var(--font-size-sm)}
+h1,h2,h3{font-family:var(--font-family-heading);margin:0}
+.mono,.num{font-family:var(--font-family-mono)}
+.shell{display:grid;grid-template-columns:16rem minmax(0,1fr);min-height:100vh}
+/* sidebar */
+.side{background:var(--color-surface-primary);border-right:1px solid var(--border-color-default);padding:var(--component-card-padding);position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:var(--component-tile-padding)}
+.brand{display:flex;flex-direction:column;gap:4px;padding-bottom:var(--component-tile-padding)}
+.brand svg{width:150px;height:auto}
+.brand small{color:var(--color-text-base-muted)}
+.nav-label{font-family:var(--font-family-mono);font-size:var(--font-size-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--color-text-base-muted);margin:8px 0 4px}
+.nav a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:var(--radius-lg);color:var(--color-text-base-primary);text-decoration:none;font-weight:var(--font-weight-medium);cursor:pointer}
+.nav a i{width:18px;text-align:center;color:var(--color-text-base-secondary)}
+.nav a:hover{background:var(--color-surface-secondary)}
+.nav a.active{background:var(--color-brand-primary-soft);color:var(--color-brand-primary-strong)}
+.nav a.active i{color:var(--color-brand-primary-strong)}
+.side-box{border:1px solid var(--border-color-default);border-radius:var(--radius-xl);padding:var(--component-tile-padding);display:flex;flex-direction:column;gap:8px}
+.btn{display:flex;align-items:center;gap:8px;border:0;border-radius:var(--radius-lg);padding:10px 12px;font:inherit;font-weight:var(--font-weight-semibold);cursor:pointer}
+.btn-teal{background:var(--color-feature-01-soft);color:var(--color-brand-secondary-strong)}
+.btn-blue{background:var(--color-brand-primary-soft);color:var(--color-brand-primary-strong)}
+.side-foot{margin-top:auto;color:var(--color-text-base-muted);font-size:var(--font-size-xs)}
+/* main */
+.main{padding:var(--component-pane-padding);min-width:0}
+.topbar{display:flex;align-items:center;gap:16px;padding-bottom:var(--component-card-padding);border-bottom:1px solid var(--border-color-default);margin-bottom:var(--component-card-padding)}
+.crumbs{color:var(--color-text-base-muted);font-size:var(--font-size-md)}
+.crumbs b{color:var(--color-text-base-primary)}
+.topbar .grow{flex:1}
+.chip{display:flex;align-items:center;gap:8px;font-weight:var(--font-weight-semibold)}
+.chip i{color:var(--color-brand-primary)}
+.search{display:flex;align-items:center;gap:8px;border:1px solid var(--border-color-default);border-radius:var(--radius-lg);padding:8px 12px;background:var(--color-surface-primary);min-width:240px}
+.search input{border:0;outline:0;font:inherit;width:100%;background:transparent}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:var(--component-tile-padding);flex-wrap:wrap}
+.page-head h1{font-size:var(--font-size-3xl)}
+.page-head p{margin:6px 0 0;color:var(--color-text-base-secondary);font-size:var(--font-size-md)}
+/* filters: one panel, one or more labelled rows */
+.filters{display:flex;flex-direction:column;gap:10px;background:var(--color-surface-primary);border:1px solid var(--border-color-default);border-radius:var(--radius-xl);padding:var(--component-tile-padding);margin-bottom:var(--component-card-padding);box-shadow:var(--shadow-sm)}
+.filters label{display:flex;flex-direction:column;gap:4px;font-size:var(--font-size-xs);color:var(--color-text-base-muted);font-weight:var(--font-weight-semibold)}
+.filters select{font:inherit;color:var(--color-text-base-primary);border:1px solid var(--border-color-default);border-radius:var(--radius-md);padding:7px 10px;background:var(--color-surface-primary);min-width:120px;max-width:220px}
+.filters .reset{align-self:flex-end}
+.frow{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.frow + .frow{border-top:1px solid var(--border-color-default);padding-top:10px}
+.frow-label{width:100%;font-family:var(--font-family-mono);font-size:var(--font-size-2xs);text-transform:uppercase;letter-spacing:.08em;color:var(--color-brand-primary-strong);font-weight:var(--font-weight-semibold)}
+.frow-note{font-size:var(--font-size-xs);color:var(--color-text-base-muted)}
+.frow-note:empty{display:none}
+/* KPI tiles */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:var(--component-tile-padding);margin-bottom:var(--component-card-padding)}
+.kpi{border-radius:var(--radius-xl);padding:var(--component-tile-padding);display:flex;flex-direction:column;gap:10px}
+.kpi-top{display:flex;align-items:center;gap:10px;font-weight:var(--font-weight-semibold);font-size:var(--font-size-sm);line-height:1.3}
+.kpi-icon{width:40px;height:40px;border-radius:var(--radius-lg);display:grid;place-items:center;color:var(--color-surface-primary);flex:none}
+.kpi-value{font-family:var(--font-family-heading);font-size:var(--font-size-3xl);font-weight:var(--font-weight-bold)}
+.kpi-sub{color:var(--color-text-base-secondary)}
+.k-blue{background:var(--color-brand-primary-soft)} .k-blue .kpi-icon{background:var(--color-brand-primary)}
+.k-teal{background:var(--color-feature-01-soft)} .k-teal .kpi-icon{background:var(--color-feature-01)}
+.k-yellow{background:var(--color-feature-02-soft)} .k-yellow .kpi-icon{background:var(--color-feature-02)}
+.k-pink{background:var(--color-feature-03-soft)} .k-pink .kpi-icon{background:var(--color-feature-03)}
+.k-purple{background:var(--color-feature-05-soft)} .k-purple .kpi-icon{background:var(--color-feature-05)}
+.k-indigo{background:var(--color-feature-04-soft)} .k-indigo .kpi-icon{background:var(--color-feature-04)}
+/* cards with a solid blue header bar */
+.grid{display:grid;gap:var(--component-card-padding);margin-bottom:var(--component-card-padding)}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:3fr 2fr}
+.card{background:var(--color-surface-primary);border:1px solid var(--border-color-default);border-radius:var(--radius-xl);box-shadow:var(--shadow-sm);overflow:hidden;min-width:0}
+.page > .card{margin-bottom:var(--component-card-padding)}
+.card-head{background:var(--color-brand-primary-strong);color:var(--color-surface-primary);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px var(--component-card-padding)}
+.card-head h3{font-size:var(--font-size-md);font-weight:var(--font-weight-bold);line-height:1.3}
+.card-head span{opacity:.9;font-size:var(--font-size-xs);text-align:right;flex:0 1 auto;max-width:45%}
+.card-body{padding:var(--component-card-padding)}
+.chart{position:relative;height:300px}
+.chart.tall{height:380px}
+.note{color:var(--color-text-base-muted);font-size:var(--font-size-xs);margin-top:10px;line-height:1.5}
+.warn{background:var(--color-feature-02-soft);border-radius:var(--radius-lg);padding:10px 14px;margin:0 0 var(--component-tile-padding);font-size:var(--font-size-xs)}
+.warn i{color:var(--color-feature-07)}
+.info{background:var(--color-brand-primary-soft);border-radius:var(--radius-lg);padding:10px 14px;margin:0 0 var(--component-tile-padding)}
+/* tables */
+.tbl-wrap{overflow:auto;max-height:560px}
+table{border-collapse:collapse;width:100%;font-size:var(--font-size-xs)}
+th{position:sticky;top:0;background:var(--color-surface-primary);color:var(--color-brand-primary-strong);text-align:left;font-weight:var(--font-weight-bold);padding:10px;border-bottom:2px solid var(--border-color-default);white-space:nowrap;cursor:default}
+th.sort{cursor:pointer} th.sort:hover{text-decoration:underline}
+td{padding:8px 10px;border-bottom:1px solid var(--border-color-default);vertical-align:top}
+td.n,th.n{text-align:right}
+td.n{font-family:var(--font-family-mono)}
+tr.small td{color:var(--color-text-base-muted)}
+.nowrap td{white-space:nowrap}
+.sticky1 td:first-child,.sticky1 th:first-child{position:sticky;left:0;background:var(--color-surface-primary);min-width:200px;z-index:1;box-shadow:inset -1px 0 0 var(--border-color-default)}
+.sticky1 th:first-child{z-index:2}
+.badge{display:inline-block;padding:2px 8px;border-radius:var(--radius-pill);font-size:var(--font-size-2xs);font-weight:var(--font-weight-semibold)}
+.b-ok{background:var(--color-feature-01-soft);color:var(--color-brand-secondary-strong)}
+.b-warn{background:var(--color-feature-02-soft);color:var(--color-text-base-primary)}
+.b-no{background:var(--color-surface-secondary);color:var(--color-text-base-secondary)}
+.b-blue{background:var(--color-brand-primary-soft);color:var(--color-brand-primary-strong)}
+.heat td.h{text-align:center;font-family:var(--font-family-mono)}
+.tools{display:flex;gap:12px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.tools input{font:inherit;border:1px solid var(--border-color-default);border-radius:var(--radius-md);padding:7px 10px;min-width:260px}
+.tools select{font:inherit;border:1px solid var(--border-color-default);border-radius:var(--radius-md);padding:6px 8px}
+/* statistics blocks (Stats & method page) */
+.stat{border:1px solid var(--border-color-default);border-radius:var(--radius-lg);padding:var(--component-tile-padding);margin-bottom:12px}
+.stat h4{margin:0 0 6px;font-family:var(--font-family-heading)}
+.stat .reading{font-size:var(--font-size-md);font-weight:var(--font-weight-semibold);margin:6px 0}
+.page{display:none}
+.page.show{display:block}
+ul.rules{margin:0;padding-left:18px;line-height:1.7}
+/* "Numbers behind this chart" panels (added automatically by draw()) */
+details.chart-data{margin-top:12px;border-top:1px solid var(--border-color-default);padding-top:8px}
+details.chart-data summary{cursor:pointer;font-weight:var(--font-weight-semibold);color:var(--color-brand-primary-strong);display:flex;align-items:center;gap:10px;font-size:var(--font-size-xs)}
+details.chart-data .tbl-wrap{max-height:280px;margin-top:8px}
+.btn-mini{border:0;border-radius:var(--radius-md);padding:3px 8px;font:inherit;font-size:var(--font-size-2xs);background:var(--color-feature-01-soft);color:var(--color-brand-secondary-strong);cursor:pointer}
+/* insight cards */
+.ins .card-body{display:flex;flex-direction:column;gap:8px}
+.ins h4{margin:0;font-family:var(--font-family-heading);font-size:var(--font-size-lg)}
+.ins p{margin:0;line-height:1.6}
+.ins-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ins-link{cursor:pointer;color:var(--color-brand-primary-strong);font-size:var(--font-size-xs);font-weight:var(--font-weight-semibold)}
+@media (max-width:1100px){.g2,.g3{grid-template-columns:1fr}.shell{grid-template-columns:1fr}.side{position:static;height:auto}}
+</style>
+<style>
+/* ---- explorer additions: conversation timeline (tokens only) ---- */
+.tl{display:flex;flex-direction:column}
+.ev{border:1px solid var(--border-color-default);border-left:4px solid var(--border-color-default);border-radius:var(--radius-lg);padding:10px 14px;background:var(--color-surface-primary)}
+.ev.client{border-left-color:var(--color-feature-04);background:var(--color-feature-04-soft)}
+.ev.cloudstaff{border-left-color:var(--color-feature-01)}
+.ev.act{border-left-color:var(--color-feature-02);background:var(--color-feature-02-soft)}
+.ev.thread{border-left-color:var(--color-brand-primary)}
+.ev.complaint{border-left-color:var(--color-feature-03);background:var(--color-feature-03-soft)}
+.ev-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:var(--font-size-xs)}
+.ev-top .when{font-family:var(--font-family-mono);color:var(--color-text-base-secondary)}
+.ev-top .who{font-weight:var(--font-weight-bold)}
+.ev-subj{font-weight:var(--font-weight-semibold);margin-top:4px}
+.ev-text{white-space:pre-wrap;margin-top:6px;line-height:1.5;font-size:var(--font-size-xs);max-height:240px;overflow:auto}
+.ev-ev{margin-top:6px;font-size:var(--font-size-xs);border-left:3px solid var(--color-feature-03);padding-left:8px;font-style:italic}
+.gap{font-family:var(--font-family-mono);font-size:var(--font-size-2xs);color:var(--color-text-base-muted);padding:5px 0 5px 18px;border-left:2px dashed var(--border-color-default);margin-left:14px}
+.gap.long{color:var(--color-feature-07);font-weight:var(--font-weight-semibold)}
+.b-comp{background:var(--color-feature-03);color:var(--color-surface-primary)}
+.b-apol{background:var(--color-feature-01-soft);color:var(--color-brand-secondary-strong)}
+.b-churn{background:var(--color-feature-03-bold);color:var(--color-surface-primary)}
+.b-dis{background:var(--color-feature-07-soft);color:var(--color-text-base-primary)}
+.b-act{background:var(--color-feature-02);color:var(--color-text-base-primary)}
+.b-reply{background:var(--color-brand-primary-soft);color:var(--color-brand-primary-strong)}
+.link{color:var(--color-brand-primary-strong);cursor:pointer;font-weight:var(--font-weight-semibold)}
+.link:hover{text-decoration:underline}
+.pick{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:var(--component-tile-padding)}
+.pick select,.pick input{font:inherit;border:1px solid var(--border-color-default);border-radius:var(--radius-md);padding:7px 10px;background:var(--color-surface-primary)}
+.pick select{max-width:640px}
+.legend-row{display:flex;gap:14px;flex-wrap:wrap;font-size:var(--font-size-xs);color:var(--color-text-base-secondary);margin-bottom:10px}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <div class="brand"><!--__LOGO__--><small id="brandSub"></small></div>
+    <div class="nav-label">Workspace</div>
+    <nav class="nav">
+      <a data-page="overview" class="active"><i class="fa-solid fa-chart-column"></i>Overview</a>
+      <a data-page="complaints"><i class="fa-solid fa-triangle-exclamation"></i>Complaints</a>
+      <a data-page="thread"><i class="fa-solid fa-comments"></i>Thread view</a>
+      <a data-page="clients"><i class="fa-solid fa-building"></i>Clients</a>
+      <a data-page="client"><i class="fa-solid fa-timeline"></i>Client timeline</a>
+      <a data-page="replies"><i class="fa-solid fa-stopwatch"></i>Response times</a>
+    </nav>
+    <div class="nav-label">Method</div>
+    <nav class="nav">
+      <a data-page="method"><i class="fa-solid fa-square-root-variable"></i>Stats &amp; method</a>
+      <a data-page="qa"><i class="fa-solid fa-clipboard-check"></i>QA &amp; data checks</a>
+    </nav>
+    <div class="side-box">
+      <div class="nav-label" style="margin:0"><i class="fa-solid fa-file-export"></i> Data</div>
+      <button class="btn btn-teal" id="btnCsv"><i class="fa-solid fa-file-csv"></i>Complaints in view (CSV)</button>
+      <button class="btn btn-blue" id="btnCsvClients"><i class="fa-solid fa-file-csv"></i>Clients in view (CSV)</button>
+    </div>
+    <div class="side-foot"><i class="fa-solid fa-database"></i> <span id="sourceTxt"></span> to <span id="extractTxt"></span><br>Built <span id="builtTxt"></span><br><i class="fa-solid fa-lock"></i> Confidential: contains client emails</div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <div class="crumbs"><span id="crumbRoot"></span> &nbsp;<i class="fa-solid fa-chevron-right" style="font-size:10px"></i>&nbsp; <b id="crumbPage">Overview</b></div>
+      <div class="grow"></div>
+      <div class="chip"><i class="fa-regular fa-calendar"></i><span id="dateChip"></span></div>
+      <div class="search"><i class="fa-solid fa-magnifying-glass"></i><input id="topSearch" placeholder="Search complaints, clients"></div>
+    </div>
+    <div class="page-head"><div><h1 id="pageTitle">Overview</h1><p id="pageSub"></p></div></div>
+
+    <div class="filters" id="filters">
+      <div class="frow"><span class="frow-label">Which clients and period</span>
+        <label>Client region<select id="fReg"></select></label>
+        <label>From<select id="fFrom"></select></label>
+        <label>To<select id="fTo"></select></label>
+        <label>Active client<select id="fAct"></select></label>
+      </div>
+      <div class="frow"><span class="frow-label">Which complaints</span>
+        <label>Complaint about<select id="fCat"></select></label>
+        <label>Severity<select id="fSev"></select></label>
+        <label>Churn threat<select id="fChurn"></select></label>
+        <button class="btn btn-blue reset" id="btnReset"><i class="fa-solid fa-rotate-left"></i>Reset</button>
+      </div>
+      <div class="frow-note" id="filterNote"></div>
+    </div>
+
+    <!-- ================= Overview ================= -->
+    <section class="page show" id="p-overview">
+      <div class="info" id="ovInfo"></div>
+      <div class="kpis" id="kpis"></div>
+      <div class="kpis" id="kpis2"></div>
+      <div class="grid g2">
+        <div class="card"><div class="card-head"><h3>How fast Cloudstaff replies to client emails</h3><span>share of replies · complaints vs other messages</span></div>
+          <div class="card-body"><div class="chart"><canvas id="cDist"></canvas></div><div class="note">Each reply is the Cloudstaff email that directly answers a client email in the same chain, timed in UTC from both sides' time zones. "Complaint" = the client email was classified as a complaint. Exact reply pairs only.</div></div></div>
+        <div class="card"><div class="card-head"><h3>Median reply time by month</h3><span>hours · client email sent month</span></div>
+          <div class="card-body"><div class="chart"><canvas id="cMonthly"></canvas></div><div class="note" id="monthlyNote"></div></div></div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><div class="card-head"><h3>What clients complain about</h3><span>complaints · split by severity</span></div>
+          <div class="card-body"><div class="chart tall"><canvas id="cCat"></canvas></div><div class="note">Classified by an LLM from the client's own words, checked against a blind second model (95% agreement on complaint / not complaint).</div></div></div>
+        <div class="card"><div class="card-head"><h3>How Cloudstaff first responded to a complaint</h3><span>complaints · first channel within 30 days</span></div>
+          <div class="card-body"><div class="chart tall"><canvas id="cFirst"></canvas></div><div class="note">Email = a Cloudstaff email in the same thread. Call = a logged call or a call mentioned in an email. Meeting = a logged meeting for the client. Calls and meetings carry a date only, so a same-day call counts as half a day. "None found" means no email, call or meeting within 30 days in this data, not that there was no response.</div></div></div>
+      </div>
+    </section>
+
+    <!-- ================= Complaints ================= -->
+    <section class="page" id="p-complaints">
+      <div class="card"><div class="card-head"><h3>Complaints and how they were answered</h3><span id="compSub"></span></div><div class="card-body">
+        <div class="tools"><input id="compSearch" placeholder="Search client, evidence, subject">
+          <select id="compResp"><option value="all">Any response</option><option value="none">No email reply found</option><option value="slow">Email reply after 24 h</option><option value="nocall">No call or meeting within 30 days</option><option value="apol">Reply apologised</option></select>
+          <span class="note" style="margin:0">Click a row to open the thread. Click a header to sort.</span></div>
+        <div class="tbl-wrap" id="tComp"></div></div></div>
+    </section>
+
+    <!-- ================= Thread view ================= -->
+    <section class="page" id="p-thread">
+      <div class="pick"><input id="thSearch" placeholder="Filter complaint threads by client or subject"><select id="thPick"></select></div>
+      <div class="kpis" id="thKpis"></div>
+      <div class="legend-row"><span><span class="sw" style="background:var(--color-feature-04)"></span>Client email</span><span><span class="sw" style="background:var(--color-feature-01)"></span>Cloudstaff email</span><span><span class="sw" style="background:var(--color-feature-03)"></span>Complaint</span><span><span class="sw" style="background:var(--color-feature-02)"></span>Call / meeting / task (date only)</span><span>Dashed line = time between messages; orange = over 24 h</span></div>
+      <div class="card"><div class="card-head"><h3 id="thTitle">Conversation</h3><span id="thSub"></span></div><div class="card-body"><div class="tl" id="thTl"></div></div></div>
+    </section>
+
+    <!-- ================= Clients ================= -->
+    <section class="page" id="p-clients">
+      <div class="card"><div class="card-head"><h3>Clients in this view</h3><span id="clSub"></span></div><div class="card-body">
+        <div class="tools"><input id="clSearch" placeholder="Search client or account manager"><select id="clOnly"><option value="comp">Clients with a complaint</option><option value="all">All clients with useful threads</option></select>
+          <span class="note" style="margin:0">Click a row to open the client timeline.</span></div>
+        <div class="tbl-wrap" id="tClients"></div></div></div>
+    </section>
+
+    <!-- ================= Client timeline ================= -->
+    <section class="page" id="p-client">
+      <div class="pick"><input id="ctSearch" placeholder="Filter clients"><select id="ctPick"></select>
+        <label class="note" style="margin:0"><input type="checkbox" id="ctOnlyComp"> only complaint threads</label></div>
+      <div class="kpis" id="ctKpis"></div>
+      <div class="card"><div class="card-head"><h3>Client and Cloudstaff emails per month</h3><span>emails in client threads · complaints</span></div>
+        <div class="card-body"><div class="chart"><canvas id="cClientMonth"></canvas></div><div class="note">Bars count messages in this client's email threads by month; the line counts confirmed complaints.</div></div></div>
+      <div class="card"><div class="card-head"><h3>Timeline</h3><span id="ctSub"></span></div><div class="card-body"><div class="tl" id="ctTl"></div></div></div>
+    </section>
+
+    <!-- ================= Response times ================= -->
+    <section class="page" id="p-replies">
+      <div class="info">Reply time = hours from a client email to the Cloudstaff email that directly answers it. Region and period filters apply; complaint filters do not.</div>
+      <div class="grid g2">
+        <div class="card"><div class="card-head"><h3>Median reply time by topic</h3><span>hours · grey = under 20 replies</span></div>
+          <div class="card-body"><div class="chart tall"><canvas id="cTopic"></canvas></div></div></div>
+        <div class="card"><div class="card-head"><h3>Median reply time by client region</h3><span>hours · grey = under 20 replies</span></div>
+          <div class="card-body"><div class="chart tall"><canvas id="cRegion"></canvas></div><div class="note">Cloudstaff senders are timed in Manila time. If a US account is served by staff on a US schedule, its reply times here are overstated.</div></div></div>
+      </div>
+      <div class="card"><div class="card-head"><h3>Reply times by Cloudstaff sender</h3><span>grey = under 20 replies, do not rank</span></div><div class="card-body">
+        <div class="tools"><input id="rpSearch" placeholder="Search sender"></div>
+        <div class="tbl-wrap nowrap" id="tRepliers"></div></div></div>
+    </section>
+
+    <!-- ================= Method ================= -->
+    <section class="page" id="p-method">
+      <div class="card"><div class="card-head"><h3>Definitions</h3><span>how every number is counted</span></div><div class="card-body"><ul class="rules" id="defs"></ul></div></div>
+      <div class="card"><div class="card-head"><h3>Tests</h3><span>recalculated with the filters</span></div><div class="card-body" id="statBox"></div></div>
+    </section>
+
+    <!-- ================= QA ================= -->
+    <section class="page" id="p-qa">
+      <div class="card"><div class="card-head"><h3>Reconciliation</h3><span>from source to what this page shows</span></div><div class="card-body"><div class="tbl-wrap" id="tQa"></div></div></div>
+    </section>
+  </main>
+</div>
+
+<script id="data" type="application/json">/*__DATA__*/</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const $ = id => document.getElementById(id);
+const PALETTE = ['#007AFF', '#00AB9C', '#FFC426', '#E34678', '#4121A9', '#AA67FD', '#F46600', '#36D6E7', '#87DD7D', '#50505C'];
+const GREY = '#C9D2E1';
+const MONTHS_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monLbl = ym => MONTHS_ABBR[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4);
+const sum = a => a.reduce((s, x) => s + x, 0);
+const mean = a => a.length ? sum(a) / a.length : NaN;
+function median(a) { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+function groupBy(a, fn) { const m = new Map(); for (const x of a) { const k = fn(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; }
+function wilson(k, n) { if (!n) return [0, 0]; const z = 1.96, p = k / n, d = 1 + z * z / n, c = p + z * z / (2 * n), h = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)); return [Math.max(0, (c - h) / d), Math.min(1, (c + h) / d)]; }
+const uniq = a => [...new Set(a)].sort((x, y) => String(x).localeCompare(String(y)));
+const fmt = (v, d = 0) => v === null || v === undefined || Number.isNaN(v) ? '–' : Number(v).toLocaleString('en-AU', {minimumFractionDigits: d, maximumFractionDigits: d});
+const pct = (v, d = 1) => v === null || v === undefined || Number.isNaN(v) ? '–' : (100 * v).toFixed(d) + '%';
+const pfmt = p => p === null || p === undefined || Number.isNaN(p) ? '–' : p < 0.0001 ? '< 0.0001' : p.toFixed(4);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[ch]));
+const MIN_TEST = 20, MIN_NAME = 30;
+Chart.defaults.font.family = 'Manrope, Segoe UI, Arial, sans-serif';
+Chart.defaults.color = '#737C90';
+Chart.defaults.borderColor = '#DCE3EE';
+Chart.defaults.plugins.legend.labels.boxWidth = 12;
+Chart.defaults.maintainAspectRatio = false;
+const pctAxis = {ticks: {callback: v => pct(v, 0)}, beginAtZero: true};
+const charts = {};
+function draw(id, cfg) {
+  const scales = (cfg.options && cfg.options.scales) || {};
+  const isPct = Object.values(scales).some(sc => sc.ticks && sc.ticks.callback);
+  if (charts[id]) charts[id].destroy(); charts[id] = new Chart($(id), cfg); chartData(id, cfg, isPct);
+}
+const dataClosed = {};
+function chartData(id, cfg, isPct) {
+  const body = $(id).closest('.card-body');
+  let box = body.querySelector('details.chart-data');
+  if (!box) {
+    box = document.createElement('details'); box.className = 'chart-data'; box.open = false;
+    box.innerHTML = '<summary>Numbers behind this chart <button class="btn-mini" type="button">CSV</button></summary><div class="tbl-wrap"></div>';
+    box.ontoggle = () => { dataClosed[id] = !box.open; };
+    body.appendChild(box);
+  }
+  const show = v => v === null || v === undefined || Number.isNaN(v) ? '–' : isPct ? pct(v) : Number.isInteger(v) ? fmt(v) : fmt(v, 2);
+  const sets = cfg.data.datasets, labels = cfg.data.labels;
+  const cols = [{k: 'label', label: ''}, ...sets.map((d, j) => ({k: 'd' + j, label: esc(d.label) + (isPct ? ' (%)' : ''), n: 1, f: show}))];
+  const rows = labels.map((l, i) => Object.assign({label: l}, ...sets.map((d, j) => ({['d' + j]: d.data[i]}))));
+  table(box.querySelector('.tbl-wrap'), cols, rows);
+  box.querySelector('button').onclick = e => { e.preventDefault(); e.stopPropagation();
+    download(id + '_numbers.csv', rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, isPct && k !== 'label' && typeof v === 'number' ? +(100 * v).toFixed(2) : v]))),
+      cols.map(c => ({k: c.k, label: c.label.replace(/&amp;/g, '&') || 'group'}))); };
+}
+function table(el, cols, rows, opts = {}) {
+  const sortable = !!opts.sortable;
+  let h = '<table><thead><tr>' + cols.map((c, i) => `<th class="${c.n ? 'n' : ''} ${sortable ? 'sort' : ''}" data-i="${i}">${c.label}</th>`).join('') + '</tr></thead><tbody>';
+  h += rows.map((r, ri) => `<tr class="${r._small ? 'small' : ''}" data-ri="${ri}" ${opts.onRow ? 'style="cursor:pointer"' : ''}>` + cols.map(c => `<td class="${c.n ? 'n' : ''}">${c.f ? c.f(r[c.k], r) : esc(r[c.k])}</td>`).join('') + '</tr>').join('');
+  el.innerHTML = h + '</tbody></table>';
+  if (sortable) el.querySelectorAll('th').forEach(th => th.onclick = () => opts.onSort(cols[+th.dataset.i].k));
+  if (opts.onRow) el.querySelectorAll('tbody tr').forEach(tr => tr.onclick = () => opts.onRow(rows[+tr.dataset.ri]));
+}
+function download(name, rows, cols) {
+  const q = v => { const s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const csv = [cols.map(c => q(c.label)).join(','), ...rows.map(r => cols.map(c => q(r[c.k])).join(','))].join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv'})); a.download = name; a.click();
+}
+const kpiTiles = items => items.map(([cls, ic, l, v, s]) => `<div class="kpi ${cls}"><div class="kpi-top"><span class="kpi-icon"><i class="fa-solid ${ic}"></i></span>${esc(l)}</div><div class="kpi-value">${v}</div><div class="kpi-sub">${s}</div></div>`).join('');
+
+// ---- statistics: Mann-Whitney U (normal approximation with tie correction), two-sided
+function normCdf(z) { const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2); const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; }
+function mannWhitney(a, b) {
+  const n1 = a.length, n2 = b.length; if (n1 < MIN_TEST || n2 < MIN_TEST) return null;
+  const all = a.map(v => [v, 0]).concat(b.map(v => [v, 1])).sort((x, y) => x[0] - y[0]);
+  const ranks = new Array(all.length); let tie = 0;
+  for (let i = 0; i < all.length;) { let j = i; while (j + 1 < all.length && all[j + 1][0] === all[i][0]) j++; const r = (i + j) / 2 + 1, t = j - i + 1; tie += t * t * t - t; for (let k = i; k <= j; k++) ranks[k] = r; i = j + 1; }
+  let r1 = 0; all.forEach((x, i) => { if (x[1] === 0) r1 += ranks[i]; });
+  const U = r1 - n1 * (n1 + 1) / 2, N = n1 + n2, mu = n1 * n2 / 2, sd = Math.sqrt(n1 * n2 / 12 * ((N + 1) - tie / (N * (N - 1))));
+  const z = (U - mu) / sd; return {U, z, p: 2 * (1 - normCdf(Math.abs(z))), n1, n2};
+}
+
+// ---- unpack data
+const cols2rows = c => { const ks = Object.keys(c), n = c[ks[0]].length, out = new Array(n); for (let i = 0; i < n; i++) { const o = {}; for (const k of ks) o[k] = c[k][i]; out[i] = o; } return out; };
+const M = D.meta, MONTHS = M.months;
+const THREADS = cols2rows(D.threads), MSGS = cols2rows(D.messages), COMPS = D.complaints, ACTS = D.acts, CLIENTS = D.clients;
+const R = D.replies, REPLIES = R.h.map((h, i) => ({client: R.client[i], month: R.month[i], h, ac: R.ac[i], replier: R.repliers[R.r[i]], topic: R.topic[i]}));
+const CL = Object.fromEntries(CLIENTS.map(c => [c.client, c]));
+const TH = Object.fromEntries(THREADS.map(t => [t.th, t]));
+const MSG_BY_TH = groupBy(MSGS, m => m.th), ACT_BY_CL = groupBy(ACTS, a => a.client), COMP_BY_TH = groupBy(COMPS, c => c.th);
+const COMP_BY_CL = groupBy(COMPS, c => c.client), TH_BY_CL = groupBy(THREADS, t => t.client);
+REPLIES.forEach(r => r.region = (CL[r.client] || {}).region || 'Unknown');
+const REGIONS = uniq(CLIENTS.map(c => c.region));
+const CATS = uniq(COMPS.map(c => c.target));
+const CAT_LBL = {staff_performance: 'Staff performance', staff_attendance: 'Staff attendance', staff_conduct: 'Staff conduct', recruitment: 'Recruitment', responsiveness: 'Cloudstaff slow to respond', account_management: 'Account management', billing: 'Billing / invoices', it_systems: 'IT / systems', onboarding_offboarding: 'Onboarding / offboarding', contract: 'Contract / SOW', other: 'Other'};
+const catLbl = c => CAT_LBL[c] || c || '–';
+const TOPIC_LBL = t => (t || 'other').replace(/_/g, ' ').replace(/^./, s => s.toUpperCase());
+const SEV_COL = {high: '#E34678', medium: '#FFC426', low: '#36D6E7'};
+const CH_COL = {email: '#007AFF', call: '#00AB9C', meeting: '#AA67FD', none: GREY};
+const fmtH = h => h === null || h === undefined || Number.isNaN(h) ? '–' : h < 1 ? Math.round(h * 60) + ' min' : h < 48 ? fmt(h, 1) + ' h' : fmt(h / 24, 1) + ' days';
+const BUCKETS = [['Under 1 h', 0, 1], ['1–4 h', 1, 4], ['4–24 h', 4, 24], ['1–3 days', 24, 72], ['Over 3 days', 72, 1e9]];
+
+// ---- header
+document.title = M.title;
+$('brandSub').textContent = M.subtitle; $('crumbRoot').textContent = M.title; $('sourceTxt').textContent = M.source;
+$('extractTxt').textContent = new Date(M.extract).toLocaleDateString('en-AU', {day: 'numeric', month: 'short', year: 'numeric'});
+$('builtTxt').textContent = M.generated.slice(0, 10);
+$('dateChip').textContent = 'Data to ' + $('extractTxt').textContent;
+
+// ---- filters
+function fillSelect(id, values, labels) { $(id).innerHTML = values.map((v, i) => `<option value="${esc(v)}">${esc(labels ? labels[i] : v)}</option>`).join(''); }
+fillSelect('fReg', ['All', ...REGIONS], ['All regions', ...REGIONS]);
+fillSelect('fFrom', MONTHS, MONTHS.map(monLbl)); fillSelect('fTo', MONTHS, MONTHS.map(monLbl)); $('fTo').value = MONTHS.at(-1);
+fillSelect('fAct', ['All', 'yes', 'no'], ['All clients', 'Active now', 'Not active now']);
+fillSelect('fCat', ['All', ...CATS], ['All topics', ...CATS.map(catLbl)]);
+fillSelect('fSev', ['All', 'high', 'medium', 'low'], ['All', 'High', 'Medium', 'Low']);
+fillSelect('fChurn', ['All', 'yes'], ['All', 'Only churn threats']);
+const filt = () => ({reg: $('fReg').value, from: $('fFrom').value, to: $('fTo').value, act: $('fAct').value, cat: $('fCat').value, sev: $('fSev').value, churn: $('fChurn').value});
+const clientOk = (f, c) => { const x = CL[c] || {}; return (f.reg === 'All' || x.region === f.reg) && (f.act === 'All' || (f.act === 'yes') === !!x.active); };
+const monthOk = (f, m) => m >= f.from && m <= f.to;
+const compOk = (f, c) => clientOk(f, c.client) && monthOk(f, c.month) && (f.cat === 'All' || c.target === f.cat) && (f.sev === 'All' || c.severity === f.sev) && (f.churn === 'All' || c.churn);
+const filtText = f => [f.reg === 'All' ? 'all regions' : f.reg, `${monLbl(f.from)} to ${monLbl(f.to)}`, f.act === 'All' ? '' : (f.act === 'yes' ? 'active clients' : 'inactive clients'),
+  f.cat === 'All' ? '' : catLbl(f.cat), f.sev === 'All' ? '' : f.sev + ' severity', f.churn === 'All' ? '' : 'churn threats'].filter(Boolean).join(' · ');
+
+// ---- pages
+const TITLES = {overview: 'Overview', complaints: 'Complaints', thread: 'Thread view', clients: 'Clients', client: 'Client timeline', replies: 'Response times', method: 'Stats and method', qa: 'QA and data checks'};
+const FILTERED = {overview: 1, complaints: 1, clients: 1, replies: 1, method: 1};
+let page = 'overview', curComps = [], curClients = [], curThread = null, curClient = null;
+document.querySelectorAll('.nav a').forEach(a => a.onclick = () => go(a.dataset.page));
+function go(p) {
+  page = p;
+  document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('active', a.dataset.page === p));
+  document.querySelectorAll('.page').forEach(s => s.classList.toggle('show', s.id === 'p-' + p));
+  $('pageTitle').textContent = TITLES[p]; $('crumbPage').textContent = TITLES[p];
+  render(); window.scrollTo(0, 0);
+}
+function render() {
+  const f = filt();
+  $('filters').style.display = FILTERED[page] ? '' : 'none';
+  $('filterNote').textContent = page === 'replies' ? 'Complaint filters do not apply on this page (it covers every client email).' : page === 'overview' ? 'Reply-time tiles and the monthly chart use region, period and client filters; complaint filters apply to the complaint tiles and charts.' : '';
+  curComps = COMPS.filter(c => compOk(f, c));
+  const sub = {overview: `${fmt(curComps.length)} complaints · ${filtText(f)}`, complaints: `${fmt(curComps.length)} complaints · ${filtText(f)}`,
+    replies: `${filtText({...f, cat: 'All', sev: 'All', churn: 'All'})}`, clients: filtText(f), method: filtText(f)}[page] || '';
+  $('pageSub').textContent = sub;
+  ({overview: rOverview, complaints: rComplaints, thread: rThread, clients: rClients, client: rClient, replies: rReplies, method: rMethod, qa: rQa})[page](f);
+}
+const repliesIn = f => REPLIES.filter(r => clientOk(f, r.client) && monthOk(f, r.month));
+
+// ---------------- Overview
+function rOverview(f) {
+  const rep = repliesIn(f), all = rep.map(r => r.h), comp = rep.filter(r => r.ac).map(r => r.h), other = rep.filter(r => !r.ac).map(r => r.h);
+  const c = curComps, eh = c.filter(x => x.email_h !== null).map(x => x.email_h);
+  const in24 = eh.filter(h => h <= 24).length, callIn7 = c.filter(x => (x.call_days !== null && x.call_days <= 7) || (x.meet_days !== null && x.meet_days <= 7)).length;
+  $('ovInfo').innerHTML = `<i class="fa-solid fa-circle-info"></i> ${fmt(rep.length)} timed Cloudstaff replies to client emails and ${fmt(c.length)} confirmed client complaints in this view. Medians are used because a few very slow replies pull averages up.`;
+  $('kpis').innerHTML = kpiTiles([
+    ['k-blue', 'fa-reply', 'Median reply to any client email', fmtH(median(all)), `mean ${fmtH(mean(all))} · ${fmt(all.length)} replies`],
+    ['k-teal', 'fa-clock', 'Replied within 4 hours', pct(all.filter(h => h <= 4).length / all.length), `within 24 h: ${pct(all.filter(h => h <= 24).length / all.length)}`],
+    ['k-pink', 'fa-triangle-exclamation', 'Median reply after a complaint', fmtH(median(comp)), `mean ${fmtH(mean(comp))} · ${fmt(comp.length)} exact reply pairs`],
+    ['k-yellow', 'fa-scale-balanced', 'Median reply to other client emails', fmtH(median(other)), `mean ${fmtH(mean(other))} · ${fmt(other.length)} replies`],
+  ]);
+  $('kpis2').innerHTML = kpiTiles([
+    ['k-indigo', 'fa-flag', 'Complaints', fmt(c.length), `${fmt(new Set(c.map(x => x.client)).size)} clients · ${fmt(c.filter(x => x.severity === 'high').length)} high severity`],
+    ['k-purple', 'fa-door-open', 'With a churn threat', fmt(c.filter(x => x.churn).length), pct(c.length ? c.filter(x => x.churn).length / c.length : NaN) + ' of complaints'],
+    ['k-teal', 'fa-envelope-circle-check', 'Complaints answered by email within 24 h', pct(c.length ? in24 / c.length : NaN), `${fmt(c.filter(x => x.email_h === null).length)} with no email reply found · incl. approximate times`],
+    ['k-blue', 'fa-phone', 'Call or meeting within 7 days', pct(c.length ? callIn7 / c.length : NaN), `95% range ${wilson(callIn7, c.length).map(v => pct(v, 0)).join(' to ')}`],
+  ]);
+  const share = (a, lo, hi) => a.length ? a.filter(h => h >= lo && h < hi).length / a.length : NaN;
+  draw('cDist', {type: 'bar', data: {labels: BUCKETS.map(b => b[0]), datasets: [
+    {label: 'Other client emails', backgroundColor: PALETTE[0], data: BUCKETS.map(b => share(other, b[1], b[2]))},
+    {label: 'Complaints', backgroundColor: PALETTE[3], data: BUCKETS.map(b => share(comp, b[1], b[2]))}]}, options: {scales: {y: pctAxis}}});
+  const months = MONTHS.filter(m => monthOk(f, m));
+  const byM = (a, m) => a.filter(r => r.month === m).map(r => r.h);
+  draw('cMonthly', {type: 'line', data: {labels: months.map(monLbl), datasets: [
+    {label: 'All client emails', borderColor: PALETTE[0], backgroundColor: PALETTE[0], data: months.map(m => median(byM(rep, m)))},
+    {label: 'Complaints (months with 20+ timed)', borderColor: PALETTE[3], backgroundColor: PALETTE[3], spanGaps: true, data: months.map(m => { const a = byM(rep.filter(r => r.ac), m); return a.length >= MIN_TEST ? median(a) : null; })}]},
+    options: {scales: {y: {beginAtZero: true, title: {display: true, text: 'Median hours'}}}}});
+  $('monthlyNote').textContent = `Complaint medians are shown only for months with ${MIN_TEST}+ timed replies. ${monLbl(M.last_month)} is the extract month and may be partial.`;
+  const cats = uniq(c.map(x => x.target)).sort((a, b) => c.filter(x => x.target === b).length - c.filter(x => x.target === a).length);
+  draw('cCat', {type: 'bar', data: {labels: cats.map(catLbl), datasets: ['high', 'medium', 'low'].map(s => ({label: s[0].toUpperCase() + s.slice(1), backgroundColor: SEV_COL[s], data: cats.map(k => c.filter(x => x.target === k && x.severity === s).length)}))},
+    options: {indexAxis: 'y', scales: {x: {stacked: true, title: {display: true, text: 'Complaints'}}, y: {stacked: true}}}});
+  const ch = ['email', 'call', 'meeting', 'none'];
+  draw('cFirst', {type: 'bar', data: {labels: ['Email', 'Call', 'Meeting', 'None found'], datasets: [{label: 'Complaints', backgroundColor: ch.map(k => CH_COL[k]), data: ch.map(k => c.filter(x => x.first === k).length)}]},
+    options: {plugins: {legend: {display: false}}, scales: {y: {title: {display: true, text: 'Complaints'}}}}});
+}
+
+// ---------------- Complaints list
+const COMP_COLS = [
+  {k: 'sent', label: 'Sent', f: v => esc(String(v).slice(0, 16))},
+  {k: 'client_name', label: 'Client', f: (v, r) => `<b>${esc(v || r.client)}</b>`},
+  {k: 'target', label: 'About', f: v => `<span class="badge b-comp">${esc(catLbl(v))}</span>`},
+  {k: 'severity', label: 'Severity', f: v => `<span class="badge" style="background:${SEV_COL[v]}">${esc(v)}</span>`},
+  {k: 'churn', label: 'Churn threat', f: v => v ? '<span class="badge b-churn">yes</span>' : ''},
+  {k: 'email_h', label: 'Email reply', n: 1, f: (v, r) => v === null ? '<span class="badge b-no">none found</span>' : fmtH(v) + (r.email_exact ? '' : ' <span class="badge b-warn" title="approximate: next Cloudstaff message in the thread">≈</span>')},
+  {k: 'reply_apology', label: 'Reply apologised', f: v => v ? `<span class="badge b-apol">${esc(v)}</span>` : ''},
+  {k: 'call_days', label: 'Call (days)', n: 1, f: v => v === null ? '–' : fmt(v)},
+  {k: 'meet_days', label: 'Meeting (days)', n: 1, f: v => v === null ? '–' : fmt(v)},
+  {k: 'first', label: 'First response', f: v => `<span class="badge" style="background:${CH_COL[v]};color:${v === 'none' ? 'inherit' : '#fff'}">${esc(v)}</span>`},  {k: 'evidence', label: 'What the client said', f: v => `<div style="min-width:280px;max-width:420px;white-space:normal">${esc(v)}</div>`},
+];
+const CSV_COLS = ['sent', 'client', 'client_name', 'region', 'target', 'target2', 'severity', 'churn', 'diseng', 'evidence', 'subj', 'email_h', 'email_exact', 'replier', 'reply_apology', 'call_days', 'meet_days', 'first', 'th'].map(k => ({k, label: k}));
+let cSort = 'sent', cDir = -1;
+function compRows() {
+  const q = ($('compSearch').value || $('topSearch').value).trim().toLowerCase(), mode = $('compResp').value;
+  return curComps.filter(r => !q || [r.client, r.client_name, r.evidence, r.subj].join(' ').toLowerCase().includes(q))
+    .filter(r => mode === 'all' || (mode === 'none' && r.email_h === null) || (mode === 'slow' && r.email_h > 24) || (mode === 'nocall' && r.call_days === null && r.meet_days === null) || (mode === 'apol' && r.reply_apology))
+    .sort((a, b) => { const x = a[cSort], y = b[cSort]; return x === y ? 0 : x === null ? 1 : y === null ? -1 : (x > y ? 1 : -1) * cDir; });
+}
+function rComplaints(f) {
+  const rows = compRows();
+  $('compSub').textContent = `${fmt(rows.length)} complaints · ≈ = approximate reply time`;
+  table($('tComp'), COMP_COLS, rows, {sortable: true, onSort: k => { cDir = cSort === k ? -cDir : -1; cSort = k; render(); }, onRow: r => openThread(r.th)});
+}
+$('compSearch').oninput = $('compResp').onchange = () => render();
+$('topSearch').oninput = () => { if (page !== 'complaints') go('complaints'); else render(); };
+$('btnCsv').onclick = () => download('complaints_in_view.csv', compRows(), CSV_COLS);
+
+// ---------------- Thread view
+function threadList() {
+  const q = $('thSearch').value.trim().toLowerCase();
+  const ths = [...COMP_BY_TH.keys()].map(k => TH[k]).filter(Boolean)
+    .filter(t => !q || [t.client, (CL[t.client] || {}).name, t.subject].join(' ').toLowerCase().includes(q))
+    .sort((a, b) => (b.last || '').localeCompare(a.last || ''));
+  return ths;
+}
+function fillThreadPick() {
+  const ths = threadList();
+  $('thPick').innerHTML = ths.slice(0, 800).map(t => `<option value="${t.th}">${esc(t.last)} · ${esc((CL[t.client] || {}).name || t.client)} · ${esc((t.subject || '').slice(0, 80))} (${t.complaints} complaint${t.complaints > 1 ? 's' : ''})</option>`).join('');
+  if (curThread && ths.some(t => t.th === curThread)) $('thPick').value = curThread;
+}
+$('thSearch').oninput = () => { fillThreadPick(); curThread = +$('thPick').value || null; render(); };
+$('thPick').onchange = () => { curThread = +$('thPick').value; render(); };
+function openThread(th) { curThread = th; $('thSearch').value = ''; go('thread'); }
+const ts = s => new Date(s.replace(' ', 'T'));
+function gapHtml(a, b, plain) {   // a, b: {t: Date, dateonly}; plain = day gaps without the "time not recorded" note
+  if (!a || !b) return '';
+  if (a.dateonly || b.dateonly) {
+    const d = Math.round((new Date(b.t.toDateString()) - new Date(a.t.toDateString())) / 864e5);
+    return `<div class="gap ${d > 1 ? 'long' : ''}">${d <= 0 ? (plain ? 'same day' : 'same day (time not recorded)') : d === 1 ? 'next day' : d + ' days later'}</div>`;
+  }
+  const h = (b.t - a.t) / 36e5;
+  return `<div class="gap ${h > 24 ? 'long' : ''}">${h < 0 ? 'sent around the same time (time zones differ)' : fmtH(h) + ' later'}</div>`;
+}
+function msgHtml(m, compAnswer) {
+  const cls = m.complaint ? 'complaint' : m.party === 'client' ? 'client' : m.party === 'cloudstaff' ? 'cloudstaff' : '';
+  const b = [];
+  if (m.complaint) b.push(`<span class="badge b-comp"><i class="fa-solid fa-triangle-exclamation"></i> Complaint: ${esc(catLbl(m.complaint))} · ${esc(m.severity)}</span>`);
+  if (m.churn) b.push('<span class="badge b-churn">Churn threat</span>');
+  if (m.diseng) b.push('<span class="badge b-dis">Staff reduction / exit</span>');
+  if (m.apology) b.push(`<span class="badge b-apol"><i class="fa-solid fa-hand-holding-heart"></i> Apology: ${esc(m.apology)}</span>`);
+  if (m.reply_h !== null && m.reply_h !== undefined) b.push(`<span class="badge b-reply"><i class="fa-solid fa-reply"></i> Replied in ${fmtH(m.reply_h)}</span>`);
+  if (compAnswer !== undefined) b.push(`<span class="badge b-ok"><i class="fa-solid fa-flag-checkered"></i> First response to complaint: ${fmtH(compAnswer)}</span>`);
+  const who = m.party === 'client' ? 'Client' : m.party === 'cloudstaff' ? 'Cloudstaff' : 'Unknown sender';
+  return `<div class="ev ${cls}"><div class="ev-top"><span class="when">${esc(m.sent)}${m.dateonly ? ' (time not recorded)' : ''}</span><span class="who">${who}: ${esc(m.who || m.email || '')}</span>${b.join('')}</div>`
+    + (m.subj ? `<div class="ev-subj">${esc(m.subj)}</div>` : '') + `<div class="ev-text">${esc(m.text)}</div>` + (m.evidence ? `<div class="ev-ev">${esc(m.evidence)}</div>` : '') + '</div>';
+}
+const ACT_LBL = {meeting: ['fa-people-group', 'Meeting'], call: ['fa-phone', 'Call'], task: ['fa-list-check', 'Task'], call_mention: ['fa-phone-volume', 'Call mentioned in an email']};
+function actHtml(a) {
+  const [ic, l] = ACT_LBL[a.kind];
+  const extra = a.kind === 'call_mention' ? (a.logged ? ' <span class="badge b-ok">a call is logged that day</span>' : ' <span class="badge b-warn">no call logged that day</span>') : '';
+  return `<div class="ev act"><div class="ev-top"><span class="when">${esc(a.date)} (date only)</span><span class="badge b-act"><i class="fa-solid ${ic}"></i> ${l}</span><span class="who">${esc(a.owner || '')}</span>${extra}</div><div class="ev-subj">${esc(a.title || '')}</div>${a.detail ? `<div class="ev-text">${esc(a.detail)}</div>` : ''}</div>`;
+}
+function rThread() {
+  fillThreadPick();
+  if (!curThread) curThread = +$('thPick').value || null;
+  const t = TH[curThread];
+  if (!t) { $('thTl').innerHTML = '<p>Pick a thread above, or click a complaint on the Complaints page.</p>'; $('thKpis').innerHTML = ''; return; }
+  const ms = (MSG_BY_TH.get(curThread) || []).slice();
+  const comps = COMP_BY_TH.get(curThread) || [];
+  const cmap = Object.fromEntries(comps.map(c => [c.sent, c]));
+  // first Cloudstaff message after each complaint
+  const answers = new Map();
+  ms.forEach((m, i) => { if (m.complaint) { const c = cmap[m.sent]; const nx = ms.slice(i + 1).find(x => x.party === 'cloudstaff'); if (nx && c && c.email_h !== null && !answers.has(nx)) answers.set(nx, c.email_h); } });
+  const lo = new Date(t.first), hi = new Date(t.last); lo.setDate(lo.getDate() - 1); hi.setDate(hi.getDate() + 7);
+  const acts = (ACT_BY_CL.get(t.client) || []).filter(a => { const d = new Date(a.date); return d >= lo && d <= hi; });
+  const items = ms.map(m => ({t: ts(m.sent), dateonly: m.dateonly, html: msgHtml(m, answers.get(m)), party: m.party}))
+    .concat(acts.map(a => ({t: new Date(a.date + 'T12:00'), dateonly: true, html: actHtml(a), party: 'act'})))
+    .sort((a, b) => a.t - b.t);
+  let h = '';
+  items.forEach((it, i) => { h += (i ? gapHtml(items[i - 1], it) : '') + it.html; });
+  $('thTl').innerHTML = h;
+  const cn = CL[t.client] || {};
+  $('thTitle').textContent = `${cn.name || t.client}: ${t.subject || '(no subject)'}`;
+  $('thSub').textContent = `${t.first} to ${t.last} · ${TOPIC_LBL(t.topic)}`;
+  const reps = ms.filter(m => m.reply_h !== null && m.reply_h !== undefined).map(m => m.reply_h);
+  const cgaps = []; let prev = null;
+  ms.filter(m => m.party === 'client').forEach(m => { const d = ts(m.sent); if (prev) cgaps.push((d - prev) / 36e5); prev = d; });
+  $('thKpis').innerHTML = kpiTiles([
+    ['k-blue', 'fa-envelope', 'Messages', fmt(ms.length), `${ms.filter(m => m.party === 'client').length} from the client · ${ms.filter(m => m.party === 'cloudstaff').length} from Cloudstaff`],
+    ['k-pink', 'fa-triangle-exclamation', 'Complaints', fmt(comps.length), comps.map(c => catLbl(c.target)).filter((v, i, a) => a.indexOf(v) === i).join(', ')],
+    ['k-teal', 'fa-reply', 'Median reply in this thread', fmtH(median(reps)), `mean ${fmtH(mean(reps))} · ${reps.length} timed replies`],
+    ['k-yellow', 'fa-hourglass-half', 'Median time between client emails', fmtH(median(cgaps)), `${acts.length} calls / meetings / tasks woven in`],
+  ]);
+}
+
+// ---------------- Clients list
+function clientRows(f) {
+  const q = $('clSearch').value.trim().toLowerCase(), only = $('clOnly').value;
+  return CLIENTS.filter(c => clientOk(f, c.client)).map(c => {
+    const comps = (COMP_BY_CL.get(c.client) || []).filter(x => compOk(f, x));
+    const rep = REPLIES.filter(r => r.client === c.client && monthOk(f, r.month)).map(r => r.h);
+    const repc = REPLIES.filter(r => r.client === c.client && r.ac && monthOk(f, r.month)).map(r => r.h);
+    const mi = MONTHS.map((m, i) => monthOk(f, m) ? i : -1).filter(i => i >= 0);
+    return {client: c.client, name: c.name, region: c.region, active: c.active, am: c.am, complaints: comps.length, high: comps.filter(x => x.severity === 'high').length,
+      churn: comps.filter(x => x.churn).length, threads: (TH_BY_CL.get(c.client) || []).filter(t => t.worthwhile).length,
+      client_msgs: sum(mi.map(i => c.client_msgs_m[i])), cs_msgs: sum(mi.map(i => c.cs_msgs_m[i])),
+      med_h: median(rep), mean_h: mean(rep), n_rep: rep.length, med_comp_h: median(repc), gap: c.gap_med_days, meetings: c.meetings, calls: c.calls, _small: rep.length < MIN_TEST};
+  }).filter(r => (only === 'all' || r.complaints > 0) && (!q || [r.client, r.name, r.am].join(' ').toLowerCase().includes(q)));
+}
+const CL_COLS = [{k: 'name', label: 'Client', f: (v, r) => `<b>${esc(v || r.client)}</b>`},
+  {k: 'complaints', label: 'Complaints', n: 1, f: v => fmt(v)}, {k: 'high', label: 'High', n: 1, f: v => fmt(v)}, {k: 'churn', label: 'Churn threats', n: 1, f: v => fmt(v)},
+  {k: 'med_h', label: 'Median reply', n: 1, f: fmtH}, {k: 'med_comp_h', label: 'Median reply to complaints', n: 1, f: fmtH}, {k: 'mean_h', label: 'Mean reply', n: 1, f: fmtH},
+  {k: 'n_rep', label: 'Replies timed', n: 1, f: v => fmt(v)}, {k: 'gap', label: 'Median days between client emails', n: 1, f: v => fmt(v, 1)},
+  {k: 'threads', label: 'Useful threads', n: 1, f: v => fmt(v)}, {k: 'client_msgs', label: 'Client emails', n: 1, f: v => fmt(v)}, {k: 'cs_msgs', label: 'Cloudstaff emails', n: 1, f: v => fmt(v)},
+  {k: 'meetings', label: 'Meetings', n: 1, f: v => fmt(v)}, {k: 'calls', label: 'Calls', n: 1, f: v => fmt(v)}, {k: 'region', label: 'Region'}, {k: 'am', label: 'Account manager'}];
+let clSort = 'complaints', clDir = -1;
+function rClients(f) {
+  curClients = clientRows(f).sort((a, b) => { const x = a[clSort], y = b[clSort]; const bad = v => v === null || v === undefined || Number.isNaN(v); return bad(x) ? 1 : bad(y) ? -1 : x === y ? 0 : (x > y ? 1 : -1) * clDir; });
+  $('clSub').textContent = `${fmt(curClients.length)} clients · grey = under 20 timed replies`;
+  table($('tClients'), CL_COLS, curClients, {sortable: true, onSort: k => { clDir = clSort === k ? -clDir : -1; clSort = k; render(); }, onRow: r => openClient(r.client)});
+}
+$('clSearch').oninput = $('clOnly').onchange = () => render();
+$('btnCsvClients').onclick = () => download('clients_in_view.csv', clientRows(filt()), CL_COLS.map(c => ({k: c.k, label: c.label})).concat([{k: 'client', label: 'shortcode'}]));
+
+// ---------------- Client timeline
+function fillClientPick() {
+  const q = $('ctSearch').value.trim().toLowerCase();
+  const cs = CLIENTS.filter(c => COMP_BY_CL.has(c.client) || TH_BY_CL.has(c.client))
+    .filter(c => !q || [c.client, c.name].join(' ').toLowerCase().includes(q))
+    .sort((a, b) => (COMP_BY_CL.get(b.client) || []).length - (COMP_BY_CL.get(a.client) || []).length || String(a.name).localeCompare(String(b.name)));
+  $('ctPick').innerHTML = cs.slice(0, 1000).map(c => `<option value="${esc(c.client)}">${esc(c.name || c.client)} (${(COMP_BY_CL.get(c.client) || []).length} complaints)</option>`).join('');
+  if (curClient && cs.some(c => c.client === curClient)) $('ctPick').value = curClient;
+}
+$('ctSearch').oninput = () => { fillClientPick(); curClient = $('ctPick').value || null; render(); };
+$('ctPick').onchange = () => { curClient = $('ctPick').value; render(); };
+$('ctOnlyComp').onchange = () => render();
+function openClient(c) { curClient = c; $('ctSearch').value = ''; go('client'); }
+function rClient() {
+  fillClientPick();
+  if (!curClient) curClient = $('ctPick').value || null;
+  const c = CL[curClient];
+  if (!c) { $('ctTl').innerHTML = '<p>Pick a client above.</p>'; return; }
+  const comps = COMP_BY_CL.get(curClient) || [];
+  let ths = (TH_BY_CL.get(curClient) || []).slice();
+  if ($('ctOnlyComp').checked) ths = ths.filter(t => t.complaints > 0);
+  const acts = (ACT_BY_CL.get(curClient) || []);
+  const items = [];
+  const start = MONTHS[0] + '-01';
+  ths = ths.filter(t => (t.last || '') >= start);
+  ths.forEach(t => { const a = (t.first || '') < start ? start : t.first;
+    items.push({t: new Date(a + 'T00:00'), html: threadItem(t, comps.filter(x => x.th === t.th))}); });
+  if (!$('ctOnlyComp').checked) acts.forEach(a => items.push({t: new Date(a.date + 'T12:00'), html: actHtml(a)}));
+  items.sort((a, b) => a.t - b.t);
+  let h = '';
+  items.forEach((it, i) => { h += (i ? gapHtml({t: items[i - 1].t, dateonly: true}, {t: it.t, dateonly: true}, true) : '') + it.html; });
+  $('ctTl').innerHTML = h || '<p>No threads or activities for this client.</p>';
+  $('ctTl').querySelectorAll('[data-th]').forEach(el => el.onclick = () => openThread(+el.dataset.th));
+  $('ctSub').textContent = `${ths.length} threads, placed at their first message from ${monLbl(MONTHS[0])} · ${$('ctOnlyComp').checked ? 'activities hidden' : acts.length + ' calls / meetings / tasks'} · gap = days between items`;
+  const rep = REPLIES.filter(r => r.client === curClient).map(r => r.h), repc = REPLIES.filter(r => r.client === curClient && r.ac).map(r => r.h);
+  $('ctKpis').innerHTML = kpiTiles([
+    ['k-pink', 'fa-triangle-exclamation', 'Complaints', fmt(comps.length), `${comps.filter(x => x.severity === 'high').length} high · ${comps.filter(x => x.churn).length} churn threats`],
+    ['k-blue', 'fa-reply', 'Median reply to client emails', fmtH(median(rep)), `mean ${fmtH(mean(rep))} · ${rep.length} timed`],
+    ['k-teal', 'fa-flag-checkered', 'Median reply after a complaint', fmtH(median(comps.filter(x => x.email_h !== null).map(x => x.email_h))), `exact pairs only: ${fmtH(median(repc))} (${repc.length})`],
+    ['k-yellow', 'fa-hourglass-half', 'Median days between client emails', fmt(c.gap_med_days, 1), `${c.region} · ${c.active ? 'active' : 'not active'} · AM ${esc(c.am || '–')}`],
+  ]);
+  const ci = MONTHS.map(m => comps.filter(x => x.month === m).length);
+  draw('cClientMonth', {data: {labels: MONTHS.map(monLbl), datasets: [
+    {type: 'bar', label: 'Client emails', backgroundColor: PALETTE[4], data: c.client_msgs_m},
+    {type: 'bar', label: 'Cloudstaff emails', backgroundColor: PALETTE[1], data: c.cs_msgs_m},
+    {type: 'line', label: 'Complaints', borderColor: PALETTE[3], backgroundColor: PALETTE[3], yAxisID: 'y1', data: ci}]},
+    options: {scales: {y: {title: {display: true, text: 'Emails'}}, y1: {position: 'right', beginAtZero: true, grid: {drawOnChartArea: false}, title: {display: true, text: 'Complaints'}, ticks: {precision: 0}}}}});
+}
+function threadItem(t, comps) {
+  const b = comps.length ? comps.map(c => `<span class="badge b-comp">${esc(catLbl(c.target))} · ${esc(c.severity)}${c.churn ? ' · churn threat' : ''}</span>`).join('') : '';
+  const open = t.has_text ? `<span class="link" data-th="${t.th}"><i class="fa-solid fa-comments"></i> open thread</span>` : '<span class="note" style="margin:0">summary only (no complaint in thread)</span>';
+  return `<div class="ev thread ${comps.length ? 'complaint' : ''}"><div class="ev-top"><span class="when">${esc(t.first)} → ${esc(t.last)}</span><span class="badge b-blue">${esc(TOPIC_LBL(t.topic))}</span>${b}${open}</div>`
+    + `<div class="ev-subj">${esc(t.subject || '(no subject)')}</div><div class="note" style="margin-top:4px">${t.messages} messages (${t.client_msgs} client, ${t.cs_msgs} Cloudstaff) · median reply ${fmtH(t.med_h)} · ${t.apologies} apologies · owner ${esc(t.owner || '–')}</div></div>`;
+}
+
+// ---------------- Response times
+let rpSort = 'n', rpDir = -1;
+function rReplies(f) {
+  const rep = repliesIn(f);
+  const grp = (key, lbl) => [...groupBy(rep, key)].map(([k, a]) => ({k, label: lbl(k), n: a.length, med: median(a.map(r => r.h)), _small: a.length < MIN_TEST})).sort((a, b) => b.n - a.n);
+  const tp = grp(r => r.topic, TOPIC_LBL).sort((a, b) => a.med - b.med);
+  draw('cTopic', {type: 'bar', data: {labels: tp.map(r => `${r.label} (${fmt(r.n)})`), datasets: [{label: 'Median reply (hours)', data: tp.map(r => r.med), backgroundColor: tp.map(r => r._small ? GREY : PALETTE[0])}]},
+    options: {indexAxis: 'y', plugins: {legend: {display: false}}, scales: {x: {beginAtZero: true, title: {display: true, text: 'Median hours'}}}}});
+  const rg = grp(r => r.region, x => x).sort((a, b) => a.med - b.med);
+  draw('cRegion', {type: 'bar', data: {labels: rg.map(r => `${r.label} (${fmt(r.n)})`), datasets: [{label: 'Median reply (hours)', data: rg.map(r => r.med), backgroundColor: rg.map(r => r._small ? GREY : PALETTE[1])}]},
+    options: {indexAxis: 'y', plugins: {legend: {display: false}}, scales: {x: {beginAtZero: true, title: {display: true, text: 'Median hours'}}}}});
+  const q = $('rpSearch').value.trim().toLowerCase();
+  const rows = [...groupBy(rep, r => r.replier)].map(([k, a]) => { const h = a.map(r => r.h), c = a.filter(r => r.ac).map(r => r.h);
+    return {k, n: a.length, med: median(h), mean: mean(h), in4: h.filter(x => x <= 4).length / h.length, nc: c.length, medc: median(c), clients: new Set(a.map(r => r.client)).size, _small: a.length < MIN_TEST}; })
+    .filter(r => !q || r.k.toLowerCase().includes(q))
+    .sort((a, b) => { const x = a[rpSort], y = b[rpSort]; const bad = v => v === null || v === undefined || Number.isNaN(v); return bad(x) ? 1 : bad(y) ? -1 : x === y ? 0 : (x > y ? 1 : -1) * rpDir; });
+  table($('tRepliers'), [{k: 'k', label: 'Cloudstaff sender'}, {k: 'n', label: 'Replies', n: 1, f: v => fmt(v)}, {k: 'clients', label: 'Clients', n: 1, f: v => fmt(v)},
+    {k: 'med', label: 'Median', n: 1, f: fmtH}, {k: 'mean', label: 'Mean', n: 1, f: fmtH}, {k: 'in4', label: 'Within 4 h', n: 1, f: v => pct(v)},
+    {k: 'nc', label: 'Complaint replies', n: 1, f: v => fmt(v)}, {k: 'medc', label: 'Median after complaint', n: 1, f: fmtH}], rows,
+    {sortable: true, onSort: k => { rpDir = rpSort === k ? -rpDir : -1; rpSort = k; render(); }});
+}
+$('rpSearch').oninput = () => render();
+
+// ---------------- Method and QA
+function rMethod(f) {
+  $('defs').innerHTML = [
+    '<b>Client email:</b> a message from an email domain matched to a MyStaff client (website domain, first label, client name, or a prefix match).',
+    '<b>Reply time:</b> hours from a client email to the Cloudstaff email that directly answers it in the same chain. Both times are converted to UTC: Cloudstaff senders as Manila time, clients from the MyStaff time zone (US clients by office state). Pairs that come out more than 15 minutes negative are dropped. Calendar hours, not business hours.',
+    '<b>Complaint:</b> a client email that an LLM judged to express dissatisfaction with Cloudstaff or its staff, or to chase something overdue with impatience. Only messages caught by a broad keyword net were classified, so complaints without those words are missed.',
+    '<b>Email reply after a complaint:</b> exact when the reply pair is timed as above; otherwise ≈ approximate, the next Cloudstaff message in the thread using the times as written (time zones not corrected).',
+    `<b>Call / meeting after a complaint:</b> the first logged call, call mentioned in an email, or logged meeting for the client from the complaint day up to ${M.act_window_days} days later. HubSpot stores these with a date only.`,
+    '<b>Apology:</b> a Cloudstaff message with "sorry", "apologise", "regret"… typed by phrase: delay, error, inconvenience, empathy ("sorry to hear"), politeness, other.',
+    '<b>Time between client emails:</b> days between consecutive days on which the client sent an email (any thread).',
+    '<b>Gap lines in timelines:</b> the time from one item to the next. Items without a time (date-only messages, calls, meetings, tasks) show day differences and sit at the end or middle of their day.'].map(x => `<li>${x}</li>`).join('');
+  const rep = repliesIn(f), a = rep.filter(r => r.ac).map(r => r.h), b = rep.filter(r => !r.ac).map(r => r.h), t = mannWhitney(a, b);
+  $('statBox').innerHTML = !t ? `<div class="stat"><h4>Mann-Whitney U: reply time after complaints vs other client emails</h4><div class="reading">Too few timed complaint replies in this view (need ${MIN_TEST}+ in each group).</div></div>`
+    : `<div class="stat"><h4>Mann-Whitney U: reply time after complaints vs other client emails</h4><div class="reading">${t.p < 0.05 ? `Reply times after complaints differ from other client emails (median ${fmtH(median(a))} vs ${fmtH(median(b))}).` : `No evidence that reply times after complaints differ from other client emails (median ${fmtH(median(a))} vs ${fmtH(median(b))}).`}</div>`
+      + `<div class="note">U = ${fmt(t.U)}, z = ${fmt(t.z, 2)}, p = ${pfmt(t.p)}; n = ${fmt(t.n1)} complaint replies, ${fmt(t.n2)} other replies. Two-sided, normal approximation with tie correction. An association, not a cause: complaint threads differ in topic and client.</div></div>`;
+}
+function rQa() { table($('tQa'), [{k: 'step', label: 'Step'}, {k: 'rows', label: 'Rows', n: 1, f: v => fmt(v)}], D.qa || []); }
+
+document.querySelectorAll('#filters select').forEach(s => s.onchange = () => render());
+$('btnReset').onclick = () => { ['fReg', 'fAct', 'fCat', 'fSev', 'fChurn'].forEach(id => $(id).value = 'All'); $('fFrom').value = MONTHS[0]; $('fTo').value = MONTHS.at(-1); render(); };
+render();
+</script>
+</body>
+</html>
