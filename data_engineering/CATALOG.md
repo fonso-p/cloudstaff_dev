@@ -61,6 +61,15 @@ Source folder: `OneDrive - Cloudstaff Pty Ltd\Desktop\Projects\Churn Analysis\Da
     - [timeline.py](hubspot/timeline.py) links calls, meetings and tasks to clients by JR number, the person's name or the client name. It links 44% of meetings, 19% of tasks and 11% of calls; most calls are sales prospecting.
     - [catalog.py](hubspot/catalog.py) assigns each thread a topic from its subject line, and marks a thread `worthwhile` when a client is matched, both sides wrote, it has 3+ messages and it isn't mass mail. That covers 19.3k threads, 48% of all messages and 858 active clients.
     - [hubspot/explorer/](hubspot/explorer/README.md) builds the Client Thread Explorer, an offline HTML page that shows complaints, the responses to them, and reply times. It is written to the OneDrive `Hubspot email analysis` folder. The README lists the refresh steps.
+    - [hubspot/scrub.py](hubspot/scrub.py) removes personal data from thread digests before any LLM sees them.
+      - Regexes catch emails, links, domains, phones, PH government IDs and account numbers.
+      - A dictionary of the people in the email headers covers full names anywhere, and first names, surnames and Cloudstaff handles/nicknames within the threads they take part in.
+      - Client company names are replaced too.
+      - A final spaCy NER layer catches remaining person names.
+      - Each person becomes a stable placeholder (`<CS_PERSON_12>`, `<CLIENT_PERSON_7>`). The mapping stays local in `people.parquet`.
+      - On the 434-thread sample, no emails, links or phones survive. spaCy-detected person mentions fell from 5,729 to about 400, mostly false hits and common-word names left on purpose.
+      - Labels on scrubbed text agree with Sonnet as well as labels on the original text did.
+    - [hubspot/thread_sample.py](hubspot/thread_sample.py) has the AI read and label a sample of whole threads (`prep`, `merge`), and `compare` measures two labelling runs against each other.
     - Five owner_ids each have two usernames that differ only in case (e.g. paulbur / PaulBur). Eight rows are `(blank)` in every text column.
   - Client Summary: 287 shortcodes on its Engagement List tab have no rows in the summary. It's also a newer snapshot (dated 11152026) than the Engagement List inside Coaching Logs.
 
