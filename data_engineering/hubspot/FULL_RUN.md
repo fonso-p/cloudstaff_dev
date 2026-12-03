@@ -54,7 +54,9 @@ Run from the repo root with `.venv/Scripts/python.exe`. Set `PYTHONIOENCODING=ut
 3. Launch one agent per batch, all in one message so they run in parallel:
    - `model: sonnet`, `subagent_type: general-purpose`
    - prompt from `python data_engineering/hubspot/full_run.py prompt --batch bNNN`
-4. When they finish, run `full_run.py repair` and then `full_run.py status`. `repair` snaps near-miss subtopics to the valid list and logs each change to `repairs.log`.
+4. When they finish, run `full_run.py repair` and then `full_run.py status`. `repair` logs each change to `repairs.log`. It fixes two things:
+   - near-miss subtopics, snapped to the valid list
+   - `staff_involved` tags: a truncated tag is closed only if that tag occurs in the thread, and generic `<CS_PERSON>` tags are dropped
    - An agent stopped by the spend limit often still wrote a complete file. `status` checks thread count, order and schema, so trust it.
    - Anything `invalid` or still `scrubbed` goes into the next wave.
 5. After each few waves, run `python data_engineering/hubspot/thread_sample.py merge --out <full_run>`. It writes `labels.parquet`, with churn risk and the staff emails / CSIDs worked out.
@@ -62,7 +64,7 @@ Run from the repo root with `.venv/Scripts/python.exe`. Set `PYTHONIOENCODING=ut
 ## Limits and cost
 
 - About 140k tokens per batch, so ~60M for 443 batches.
-- The user's 5-hour individual spend limit was reached after about 24 Sonnet agents (2026-12-03). Plan about 2 waves per limit window.
+- The user's 5-hour individual spend limit was reached after about 24 Sonnet agents in the first window. In the second window it was reached after about 41 agents, partway through wave 4. Plan about 3 waves per limit window.
 - When an agent fails with "spend limit", stop and wait for the reset. Don't launch new ones until then.
 - The user chose waves of 10 (2026-12-03).
 
@@ -82,7 +84,12 @@ Add one line per wave.
 | 2026-12-03 | wave 1: b000–b009 | 450/450 valid after `repair` (1 near-miss subtopic); evidence 100% verbatim | ~128–155k tokens per batch. staff_involved on 22% of threads, nearly all resolve to an email |
 | 2026-12-03 | wave 2: b010–b019 | 450/450 valid, no repairs; evidence 100% verbatim | 128–151k tokens per batch. Agents keep flagging staff written as "client" (roster misses) |
 | 2026-12-03 | wave 3: b020–b029 | 450/450 valid, no repairs | no spend limit hit after ~31 agents this window |
-| 2026-12-03 | wave 4: b030–b039 | launched | leak check clean |
+| 2026-12-03 | wave 4: b030–b039 | 450/450 valid | Spend limit hit mid-wave after ~41 agents in the window (reset 14:30). 7 agents had written complete files; b031/b038 fixed by `repair` (staff_involved: a truncated tag and generic `<CS_PERSON>`); b033 relabelled after the reset |
+| 2026-12-03 14:35 | wave 5: b040–b049 | 450/450 valid, no repairs | 121–160k tokens per batch. Review of all 24 competitor_or_insourcing flags so far: ~17 are real churn signals; ~5 are prospects comparing vendors, 1 a partner org, 1 a team moving TO Cloudstaff. Open question to the user |
+| 2026-12-03 14:57 | wave 7: b060–b069 | 450/450 valid, no repairs | b066 said it used a "labelling script"; spot-check shows normal, thread-specific summaries and label spread, so kept. b063 marked about half as many signals per thread as the other batches (0.24 vs ~0.5): a candidate for the human validation sample. Totals: 70/443, 3,150 threads |
+| 2026-12-03 14:50 | wave 6: b050–b059 | 450/450 valid, no repairs | First wave on the tightened competitor definition: 5 flags (1.1%), all genuine (other providers, buy-out, onshoring, in-person hire). 128–141k tokens per batch. Totals: 60/443 batches, 2,700 threads |
+| 2026-12-03 | **brief change after b049 (user approved)** | `competitor_or_insourcing` tightened: an existing client's work leaving or at risk; not prospects comparing vendors, not partners, not teams moving TO Cloudstaff. `churn_risk()` now ignores the signal on sales-stage / new-prospect threads (fixes 5 of the 7 false flags in b000–b049; 2 remain: a partner org and a move-in). Old brief kept as `brief_v2.1_until_b049.md` | Batches from b050 use the new wording |
+| 2026-12-03 14:45 | **stopped after wave 4 (user's instruction)**; then wave 5 started on request | 40/443 batches, 1,800 threads | Next: `full_run.py status` → `wave --n 10` → launch → `repair` → `status`. Roughly 3 waves fit in a 5-hour limit window |
 
 ## After the run
 

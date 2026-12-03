@@ -179,8 +179,11 @@ Labels: one JSON object per thread, keys exactly as below.
   - staff_concern: a message from "Cloudstaff staff" raises a problem or dissatisfaction: their own
     equipment, internet, pay, workload or treatment, or a concern on the client's behalf about another staff
     member or Cloudstaff's service. (Use complaint only for the client's own people.)
-  - competitor_or_insourcing: the client mentions another staffing provider, a cheaper quote elsewhere, or
-    bringing the work in-house / hiring locally instead
+  - competitor_or_insourcing: an EXISTING client's work is leaving, or may leave, Cloudstaff: it moves or
+    threatens to move to another provider, brings the work in-house or onshore, hires a staff member
+    directly, says it will look elsewhere, or quotes a cheaper competitor to push back on price.
+    NOT a prospect comparing vendors before signing, NOT a partner organisation, NOT a client moving its
+    team FROM another provider TO Cloudstaff (that is a win, not a risk)
 - "evidence": an object with one entry per signal in "signals": the signal -> a short quote (max 15 words)
   from the thread that shows it. {{}} when signals is empty
 - "staff_involved": list of the placeholders (<CS_STAFF_n> or <CS_PERSON_n>, exactly as written) of the
@@ -200,15 +203,18 @@ these labels. Write JSONL, one line per input line, same order.
 """
 
 
-def churn_risk(signals: list, sentiment: str, subtopic: str | None = None) -> str:
+def churn_risk(signals: list, sentiment: str, subtopic: str | None = None, stage: str | None = None) -> str:
     """Churn risk from the labels (not asked of the model), as a transparent rule:
     high   = the client is cutting headcount or ending / not renewing the contract
     medium = a complaint or price pushback together with negative/mixed sentiment or an escalation,
-             or a payment problem with negative sentiment, or a competitor / in-house mention
+             or a payment problem with negative sentiment, or a competitor / in-house mention by an
+             existing client (not counted when the thread is sales / a new prospect comparing vendors)
     low    = any single warning sign (complaint, escalation, price pushback, payment problem,
              staff performance issue, negative sentiment)
     none   = otherwise"""
     s = set(signals or [])
+    if stage == "sales" or subtopic in ("new_prospect", "new_role_pricing", "proposal_or_quote"):
+        s.discard("competitor_or_insourcing")   # a prospect weighing vendors is not a client leaving
     neg = sentiment in ("negative", "mixed")
     if "reduce_staff" in s or "reduce_or_end_staff" in s or subtopic in ("client_ends_staff", "reduce_headcount", "contract_ending"):
         return "high"
@@ -470,8 +476,8 @@ def merge(args) -> None:
     j = j.rename(columns={"topic_llm": "llm_topic"}) if "topic_llm" in j else j
     j["rule_topic"] = s.topic.reindex(j.index)
     j["llm_topic"] = lab.topic.reindex(j.index)
-    j["churn_risk"] = [churn_risk(a, b, c) for a, b, c in
-                       zip(j.signals, j.client_sentiment, j.get("subtopic", pd.Series(None, index=j.index)))]
+    j["churn_risk"] = [churn_risk(a, b, c, d) for a, b, c, d in
+                       zip(j.signals, j.client_sentiment, j.get("subtopic", pd.Series(None, index=j.index)), j.stage)]
     people = out / "scrubbed" / "people.parquet"
     if "staff_involved" in j and people.exists():
         # placeholders back to real addresses and StaffCentral CSIDs (local only; the model never saw them)

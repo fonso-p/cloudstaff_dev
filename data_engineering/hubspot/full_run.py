@@ -133,6 +133,21 @@ def repair(args) -> None:
                 continue
             d = json.loads(l)
             errs = validate(d)
+            if "staff_involved" in errs and isinstance(d.get("staff_involved"), list):
+                # close a truncated tag ("<CS_PERSON_1"), drop generic tags ("<CS_PERSON>", which the brief says to leave out)
+                from thread_sample import PLACEHOLDER
+                src = args.run / "scrubbed" / p.name
+                thread = next((l2 for l2 in open(src, encoding="utf-8") if f'"th": {d["th"]},' in l2), "") if src.exists() else ""
+                fixed_list = []
+                for x in d["staff_involved"]:
+                    x2 = x + ">" if isinstance(x, str) and not x.endswith(">") else x
+                    # keep a closed tag only if it really occurs in the thread (a cut "<CS_PERSON_1" could be _1013)
+                    if isinstance(x2, str) and PLACEHOLDER.fullmatch(x2) and x2 in thread and x2 not in fixed_list:
+                        fixed_list.append(x2)
+                log.write(f"{p.stem}\t{d['th']}\tstaff_involved\t{d['staff_involved']} -> {fixed_list}\n")
+                d["staff_involved"], changed = fixed_list, True
+                fixed += 1
+                errs = validate(d)
             if errs == ["subtopic"]:
                 opts = SUBTOPICS[d["topic"]]
                 new = (difflib.get_close_matches(str(d["subtopic"]), opts, n=1, cutoff=0.5) or ["other"])[0]
