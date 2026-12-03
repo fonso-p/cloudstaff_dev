@@ -49,7 +49,8 @@ Thread ids and message keys come out the same when steps 1–6 are re-run on the
 - `work/complaints_llm/`: complaint candidates and LLM outputs (`out/`), the blind judge (`judge/`), merged `complaints.parquet`.
 - `work/thread_sample/`: thread sample with Sonnet labels (`out/`), Haiku labels (`out_haiku/`) and Haiku-on-scrubbed labels (`out_haiku_scrubbed/`, batches b00–b01 only).
 
-Everything else (the pipeline parquet files) was in an old session scratchpad and has to be rebuilt with steps 1–6.
+- `work/pipeline/`: steps 1–6 rebuilt on 2026-12-03 (`email*.parquet`, `other/`, `threads/`, `signals/`, `timeline/`, `catalog/`), plus `staff_roster.parquet` (StaffCentral cache used by `scrub.py`). Use this as `<work>`; no need to rebuild unless the xlsx changes.
+- `work/tsample_v2/`: brief v2. `all/` = the 434-thread sample as v2 batches, scrubbed (`scrubbed/`) and scrubbed with the previous scrubber (`scrubbed_old/`, for comparison). The top level holds the 91 re-test threads (`retest_ids.txt`), scrubbed, with Sonnet (`out_sonnet/`) and Haiku (`out_haiku/`) labels.
 
 ## Results so far
 
@@ -83,14 +84,37 @@ Everything else (the pipeline parquet files) was in an old session scratchpad an
 
 ## Open questions and next steps (in the order last discussed)
 
-1. **Scrubber refinements** discussed but not yet built:
-   - When two thread participants share a first name, use a generic `<PERSON>` rather than one person's token (today the first match wins, which can attach a name to the wrong person).
-   - Detect Cloudstaff staff who send from a client domain (they are labelled `CLIENT_PERSON` today).
-   - Re-check the outcome field, which dipped 73% → 69% on scrubbed text. This may be noise.
-2. **Brief for the full thread run**:
-   - Add the sub-categories (draft in the conversation: e.g. Billing → invoice query / disputed charge / late payment / credit note / suspension / invoice contacts).
-   - Define "add staff" precisely, and compute churn risk from labels rather than asking for it.
-   - Then re-test Haiku on the ~60 threads where the two models disagreed.
+1. **Scrubber refinements: done 2026-12-03.**
+   - A name two different participants share becomes `<PERSON>`; a nickname several staff share becomes `<CS_PERSON>` (two addresses with the same full name count as one person). Before, the pick was arbitrary (set order). On the 434 sample: 450 tokens moved from a specific to a generic tag.
+   - Offshore staff writing from a client address are found through StaffCentral and become `<CS_STAFF_n>` (one tag for both of their addresses). The digest's sender label changes from "client" to "Cloudstaff staff". 930 people in the sample corpus; 156 sender labels changed in the sample.
+   - Fixed an old leak: `<tel:...%20...>` links kept phone numbers. The leak check now counts them.
+   - Leak check after: 0 emails, links or phones; 405 spaCy name mentions left (was about 400), mostly false hits.
+   - Outcome dip 73% → 69%: noise. Paired on the 110 threads, 15 vs 11 discordant (McNemar p ≈ 0.56). Haiku agrees with itself on outcome only 73% across the two runs; the swaps are `in_progress` vs `awaiting_*`, which brief v2 now orders explicitly.
+   - **Staff party in signals.py (done 2026-12-03):** messages from a checked client-issued staff address (shared `client_issued_staff()` in scrub.py), or with a username-shaped handle in the display name, get party `cs_staff`: 8,126 messages from 451 addresses. They are left out of reply pairs and the complaint net, and quoted times use Manila time. catalog/timeline/thread digest/explorer handle the new value (`--no-roster` restores the old behaviour). Before → after (pre-change copies kept in `work/pipeline/*_before/`):
+     - reply pairs 45,074 → 42,579 (2,500 removed, median 12 h, i.e. the slow ones were mostly staff ↔ Cloudstaff); 2026 median reply 3.52 h → 3.33 h, within 4 h 51.4% → 52.1%
+     - complaint keyword candidates 3,840 → 3,541
+     - worthwhile threads 19,334 → 17,710 (clients covered 971 → 970)
+     - **153 of the 2,069 LLM-confirmed complaints were written by staff.** Some are the staff member's own grievance (slow device repair, internet), others are staff in lead roles at the client raising the client's concern. Not removed yet; waiting on the user.
+2. **Brief v2: built and re-tested 2026-12-03** (`thread_sample.py`: `BRIEF_V2`, `SUBTOPICS`, `SIGNALS_V2`, `churn_risk()`; `prep --brief v2 --reuse ... --ids ...`).
+   - Subtopics for every topic; `add_staff` / `replacement_staff` / `reduce_staff` defined precisely; `churn_risk` is no longer asked for but derived by a rule (high / medium / low / none); outcome uses a fixed order of checks; an evidence quote for every signal.
+   - Re-test on the 91 threads where Sonnet and Haiku disagreed under v1 (topic, add-staff, reduce-staff or complaint), both models on scrubbed text, v2 brief. Haiku vs Sonnet agreement, v1 → v2: topic 79% → 89% (main-or-second 81% → 95%), outcome 66% → 81%, add staff 45% → 89%, complaint 79% → 95%, reduce staff 86% → 95%. Derived churn risk agrees 84%.
+   - Most of the old add-staff gap was the definition: under v1 Sonnet flagged 50 of the 91; under v2 it flags 17 (5 more became replacement_staff, 30 neither).
+   - Haiku's add-staff recall is still the weakest: 10 of Sonnet's 17 (59%). Two misses are plain misses ("we are looking to fill two positions", "3 brand new positions"). The rest are edge cases the brief doesn't settle: staff transferring to Cloudstaff from another provider, quote requests for extra headcount, a new prospect's first role. Using the subtopic as well doesn't help (65% recall, 65% precision).
+   - Caveat: 91 threads picked because the models disagreed, so not representative; Sonnet is a reference, not ground truth.
+   - User decision (2026-12-03): a quote request for extra headcount counts as add_staff; transfers to Cloudstaff and a new prospect's first role do not. In BRIEF_V2.
+   - `prep` now writes `index.parquet` (th, msg_no, mkey, xlsx row, sent): the local link from each scrubbed digest message back to the original email, which survives a new export via mkey. With `people.parquet` (placeholder -> address) the user can view scrubbed and real text side by side. Both stay local.
+   - Staff-raised complaints (user decision 2026-12-03: capture them, kept apart from client complaints): the complaint net includes `cs_staff` messages again; `complaints.py` adds `raised_by` (client / staff) and a `writer` field for the model; the old `complaints.parquet` was tagged in place (1,916 client, 153 staff). Thread brief v2 has a `staff_concern` signal, but staff-heavy threads are mostly outside "worthwhile", so the complaint net is where staff concerns are really caught.
+   - **Full run set up** in `work/full_run/`: `prep --all --batch-size 45` → 394 batches (`batches/b000`…`b393`), shuffled so any first N are a random sample; `sample.parquet`, `index.parquet`. Scrub each wave into `scrubbed/` (scrub a folder holding just that wave's batches, as with `pilot_in/`); agents write `out/bNNN.jsonl`; `thread_sample.py merge --out work/full_run`.
+   - **Pilot (2026-12-03): b000–b019 done, 900 threads, Sonnet, scrubbed.** 900/900 valid, 529/529 evidence quotes verbatim, confidence median 0.8 (3.9% below 0.6). "other" topic 2.7% (subject rules: 30%). Signals: complaint 13.1%, payment problem 6.1%, add staff 5.6%, replacement 4.8%, reduce 4.6%. Derived churn risk: high 5.3%, medium 13.1%, low 8.3%. Main caveats the agents raised: truncated long threads (outcome guessed) and date-only 00:00 timestamps scrambling message order.
+   - **Cost / limit:** about 120–160k tokens per batch (~140k average), so ~55M for the full run. The pilot hit the user's 5-hour individual spend limit after ~24 Sonnet agents this session (b013/b018/b019 had finished writing; verified). At that rate the remaining 374 batches need roughly 15+ limit windows unless the limit is raised or the API is used.
+   - The full run uses scrubbed text (user decision).
+   - **Brief v2.1 and run rebuilt (2026-12-03):** see `FULL_RUN.md`, which is now the runbook for the full run. Summary:
+     - The user approved the digest fixes and added `staff_involved` (resolved to emails / CSID locally), `reduce_reason` and `competitor_or_insourcing`. Headcount numbers were not added.
+     - 2,197 unanswered client threads were added, with follow-up notes. 89% had some follow-up within 7 days: same contact by email 39%, call/meeting/task 22%, someone else at the client 28%.
+     - 443 batches in total. The v2.0 pilot moved to `work/full_run_pilot_v20/`.
+     - New scripts: `full_run.py` (wave runner), `followup.py`, `gaps.py`, `validate.py`.
+     - `clients.py` reads confirmed domains from the gaps readout (`unmatched_domains` sheet, `confirm_shortcode`).
+     - Gaps readout: OneDrive `Hubspot email analysis/Hubspot gaps readout.xlsx`. Model not finally chosen; recommendation is Sonnet via in-session agents (about 175–200k tokens per 45-thread batch, so roughly 430 batches for 17.7k worthwhile threads).
 3. **Which model for the full run** (19.3k useful threads):
    - With in-session agents, Haiku costs about the same tokens as Sonnet, and Sonnet is better on add-staff.
    - Via the API, Haiku 5.5 is about 20× cheaper per token, and the Batch API halves either.
@@ -110,4 +134,5 @@ Everything else (the pipeline parquet files) was in an old session scratchpad an
 - Windows plus Git Bash: patching Python through heredocs turned `\b` into a backspace (`\x08`) twice. Use the Edit tool for regexes, and check with `grep -c $'\x08'`.
 - `PYTHONIOENCODING=utf-8` is needed when printing email text.
 - Agents sometimes write part files and `cat` them together; check the output folder for leftover `*_part*.jsonl`.
-- Nothing in `data_engineering/hubspot/` is committed yet (branch `ub-reason-llm-spotchecks`). Commit only when the user asks, and never commit outputs (they contain client data).
+- The pipeline code is committed on branch `ub-reason-llm-spotchecks` (commit `c376c59` and earlier). Commit only when the user asks, and never commit outputs (they contain client data).
+- StaffCentral's `Customer Issued Email` sometimes holds a client contact's or a shared mailbox's address (e.g. a staffer listed with the client manager's address). `scrub.py` keeps an address only when it is unique and its local part carries the staffer's own name or username (3,301 kept, 247 dropped).

@@ -70,13 +70,17 @@ def main() -> None:
     ms = pd.read_parquet(args.signals / "message_signals.parquet")
     th = pd.read_parquet(args.signals / "thread_summary.parquet").set_index("thread_id")
 
-    # embedded staff: a client-domain sender whose display name has the Cloudstaff "(Username)" pattern
-    ms["embedded_staff"] = ms.party.isin(["client", "client?"]) & ms.from_name.fillna("").str.contains(CS_DISPLAY)
+    # embedded staff: party cs_staff (StaffCentral roster, see signals.py), or a client-domain sender whose
+    # display name still has the Cloudstaff "(Username)" pattern (staff missing from the roster)
+    guessed = ms.party.isin(["client", "client?"]) & ms.from_name.fillna("").str.contains(CS_DISPLAY)
+    ms["embedded_staff"] = ms.party.eq("cs_staff") | guessed
+    ms["embedded_guess"] = guessed
     g = ms.groupby("thread_id")
     cat = pd.DataFrame({
         "subjects": g.subject.agg(lambda s: list(dict.fromkeys(s.dropna().str.slice(0, 150)))[:5]),
         "template_share": g.template.mean(),
         "embedded_staff_msgs": g.embedded_staff.sum(),
+        "embedded_guess_msgs": g.embedded_guess.sum(),
         "other_external_msgs": g.party.agg(lambda s: s.isin(["other_external", "freemail"]).sum()),
         "unknown_msgs": g.party.agg(lambda s: s.eq("unknown").sum()),
         "logged_rows": g.row.nunique(),
@@ -84,12 +88,14 @@ def main() -> None:
     })
     cat = th.join(cat)
     cat["topic"] = cat.subjects.map(topic_of)
-    real_client = cat.client_msgs - cat.embedded_staff_msgs
+    # client_msgs already excludes cs_staff; only the display-name guesses are still counted in it
+    real_client = cat.client_msgs - cat.embedded_guess_msgs
+    client_side = cat.client_msgs + cat.get("staff_msgs", 0)
     cat["two_way"] = (real_client > 0) & (cat.cs_msgs > 0)
     cat["worthwhile"] = (
         cat.client.notna() & cat.two_way & (cat.messages >= 3) & (cat.template_share < 0.5)
         & ~cat.topic.isin(["system", "lead_alert", "staff_work_output"])
-        & (cat.embedded_staff_msgs < cat.client_msgs.clip(lower=1) * 0.5)
+        & (cat.embedded_staff_msgs < client_side.clip(lower=1) * 0.5)
     )
     cat["tier"] = pd.cut(
         cat.messages.where(cat.worthwhile, 0), [-1, 0, 4, 9, 10_000],

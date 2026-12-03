@@ -13,6 +13,14 @@ companies become <CLIENT_COMPANY> (the thread's own client) or <COMPANY>. The sa
 placeholder across threads, so the model can still follow who wrote to whom. The placeholder -> person
 mapping is written locally (people.parquet) and never sent anywhere.
 
+Offshore Cloudstaff staff often write from an address the client issued them. The StaffCentral roster
+(`Customer Issued Email`, `Username`) identifies them; they become <CS_STAFF_4>, with the same placeholder
+for their Cloudstaff and client addresses, and the digest's "client (...)" sender label becomes
+"Cloudstaff staff (...)".
+
+A first name, surname or nickname shared by two different people in a thread becomes a generic <PERSON>,
+so a name is never attached to the wrong person.
+
     python scrub.py --threads <dir> --signals <dir> --batches <in_dir> --out <out_dir> [--check]
 
 --batches is a folder of digest JSONL (thread_sample.py format: th, client, subjects, messages[{when, from,
@@ -35,6 +43,54 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from cloudstaff_dev.common.company_keys import name_key  # noqa: E402
 from clients import CLOUDSTAFF, domain_map, load_clients  # noqa: E402
+from _xl import DATA_DIR  # noqa: E402
+
+ROSTER_XLSX = DATA_DIR / "StaffCentral 09142026.xlsx"
+ROSTER_SHEET = "StaffCentral 11162026"
+# only these columns are read; the sheet also holds bank, address and ID fields that are never touched
+ROSTER_COLS = {"CSID": "csid", "Username": "username", "First name": "first", "Last name": "last",
+               "Company Email": "company_email", "Customer Issued Email": "customer_email",
+               "Client Shortcode (All)": "client"}
+
+
+def load_roster(path: Path = ROSTER_XLSX, cache: Path | None = None) -> pd.DataFrame:
+    """Offshore staff from StaffCentral: csid, username, first, last, company_email, customer_email, client.
+    Cached to `cache` (parquet) when given, since reading the xlsx takes a while."""
+    if cache and cache.exists() and cache.stat().st_mtime > path.stat().st_mtime:
+        return pd.read_parquet(cache)
+    import openpyxl
+    ws = openpyxl.load_workbook(path, read_only=True)[ROSTER_SHEET]
+    rows = ws.iter_rows(values_only=True)
+    head = list(next(rows))
+    idx = {ROSTER_COLS[h]: i for i, h in enumerate(head) if h in ROSTER_COLS}
+    df = pd.DataFrame([{k: r[i] for k, i in idx.items()} for r in rows if r and r[idx["csid"]] is not None])
+    for c in df.columns:
+        df[c] = df[c].astype("string").str.strip().replace({"": pd.NA, "0": pd.NA, "-": pd.NA})
+    for c in ("company_email", "customer_email"):
+        df[c] = df[c].str.lower().where(df[c].str.contains("@", na=False))
+    if cache:
+        df.to_parquet(cache)
+    return df
+
+
+def client_issued_staff(roster: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Staff whose client-issued address can be trusted, and how many addresses were dropped.
+
+    The field sometimes holds a client contact's or a shared mailbox's address (LeiG -> jacob.berrett@...),
+    so an address is kept only when no other staffer has it and its local part carries the staffer's own
+    first name, surname or username."""
+    st = roster[roster.customer_email.notna() & ~roster.customer_email.str.split("@").str[-1].isin(CLOUDSTAFF)]
+    st = st[~st.customer_email.duplicated(keep=False)]
+
+    def own_address(r) -> bool:
+        local = re.sub(r"[^a-z]", "", r.customer_email.split("@")[0])
+        parts = [re.sub(r"[^a-z]", "", str(x).lower()) for x in (r.first, r.last, r.username) if isinstance(x, str)]
+        parts += [w for x in (r.first, r.last) if isinstance(x, str) for w in re.findall(r"[a-z]+", x.lower())]
+        return any(len(p) >= 3 and (p in local or local in p and len(local) >= 3) for p in parts)
+
+    n_all = int(roster.customer_email.notna().sum() - roster.customer_email.str.split("@").str[-1].isin(CLOUDSTAFF).sum())
+    ok = st[st.apply(own_address, axis=1)] if len(st) else st
+    return ok, n_all - len(ok)
 
 # ---------------------------------------------------------------- layer 1: regex
 EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
@@ -60,7 +116,11 @@ def _phone_ok(m: re.Match) -> bool:
     return not re.fullmatch(r"(19|20)\d{2}", digits[:4]) or len(digits) >= 10
 
 
+TEL_LINK = re.compile(r"<?(?:tel|callto|sms):[^\s>]+>?", re.I)   # <tel:0484%20299%20620>
+
+
 def regex_scrub(t: str) -> str:
+    t = TEL_LINK.sub("<PHONE>", t)
     t = URL.sub("<URL>", t)
     t = EMAIL.sub("<EMAIL>", t)
     t = GOV_ID.sub("<ID_NUMBER>", t)
@@ -97,20 +157,38 @@ def _tokens(name: str) -> list[str]:
 
 class Scrubber:
     def __init__(self, msgs: pd.DataFrame, clients: pd.DataFrame, common_words: set[str] | None = None,
-                 ner: bool = True):
+                 ner: bool = True, roster: pd.DataFrame | None = None):
         """msgs: messages.parquet rows (thread_id, from_email, from_name, to, cc).
-        common_words: words seen often in lower case in the corpus; never treated as a name on their own."""
+        common_words: words seen often in lower case in the corpus; never treated as a name on their own.
+        roster: load_roster() output; staff with a client-issued email become <CS_STAFF_n>."""
         self.common = (common_words or set()) | STOP
-        self.cs_nicknames: dict[str, str] = {}         # Cloudstaff handle / nickname (lower) -> placeholder
+        self.cs_nicknames: dict[str, set] = defaultdict(set)  # Cloudstaff handle / nickname (lower) -> placeholders
         self.nlp = None
         if ner:
             import spacy
             self.nlp = spacy.load("en_core_web_sm", disable=["lemmatizer", "parser", "tagger", "attribute_ruler"])
-        self.person_id: dict[str, str] = {}            # email (or name key) -> placeholder
+        self.person_id: dict[str, str] = {}            # email (or name key, or csid:N) -> placeholder
         self.side_count: Counter = Counter()
-        self.full_names: dict[str, str] = {}           # "first last" (lower) -> placeholder
+        self.full_names: dict[str, set] = defaultdict(set)   # "first last" (lower) -> placeholders
         self.short_names: dict[str, set] = defaultdict(set)  # placeholder -> {first, last, handle, local part}
+        self.pid_name: dict[str, str] = {}             # placeholder -> "first last" (lower), to tell people apart
         self.thread_people: dict[int, set] = defaultdict(set)
+        self.stats: Counter = Counter()
+        # offshore staff who have a client-issued address: both their addresses and their handle -> CSID
+        self.staff_by_email: dict[str, str] = {}
+        self.staff_by_handle: dict[str, str] = {}
+        self.staff_name: dict[str, str] = {}
+        if roster is not None:
+            st, dropped = client_issued_staff(roster)
+            self.stats["roster_client_emails_kept"] = len(st)
+            self.stats["roster_client_emails_dropped"] = dropped
+            for r in st.itertuples(index=False):
+                self.staff_by_email[r.customer_email] = r.csid
+                if isinstance(r.company_email, str):
+                    self.staff_by_email.setdefault(r.company_email, r.csid)
+                if isinstance(r.username, str) and len(r.username) >= 3:
+                    self.staff_by_handle.setdefault(r.username.lower(), r.csid)
+                self.staff_name[r.csid] = " ".join(x for x in (r.first, r.last) if isinstance(x, str))
         emails = pd.concat([msgs.from_email, msgs.to.fillna("").str.split(";").explode(),
                             msgs.cc.fillna("").str.split(";").explode()]).dropna()
         doms = emails[emails.str.contains("@")].str.split("@").str[-1].str.lower().unique()
@@ -152,42 +230,72 @@ class Scrubber:
             return "CS"
         return "CLIENT" if d in self.client_doms else "EXT"
 
+    def _staff_csid(self, email: str | None, name: str) -> str | None:
+        """CSID when this sender is an offshore staff member with a client-issued address."""
+        if email and email in self.staff_by_email:
+            return self.staff_by_email[email]
+        h = HANDLE.search(name or "")
+        if h and h.group(1).lower() in self.staff_by_handle:
+            return self.staff_by_handle[h.group(1).lower()]
+        return None
+
+    def _register_name(self, pid: str, toks: list[str]) -> None:
+        if len(toks) >= 2:
+            full = f"{toks[0].lower()} {toks[-1].lower()}"
+            self.full_names[" ".join(t.lower() for t in toks)].add(pid)
+            self.full_names[full].add(pid)
+            self.pid_name.setdefault(pid, full)
+        for t in toks:
+            if t.lower() not in self.common and len(t) >= 3:
+                self.short_names[pid].add(t.lower())
+
     def _person(self, email: str | None, name: str) -> str | None:
+        email = email.lower() if email else email
         toks = _tokens(name)
         local = email.split("@")[0] if email else ""
         if not toks and local:
             parts = [p for p in re.split(r"[._-]+", local) if p.isalpha() and len(p) > 1]
             toks = [p.capitalize() for p in parts] if len(parts) >= 2 else []
-        key = email or (" ".join(t.lower() for t in toks) if len(toks) >= 2 else None)
-        if not key or (email and re.match(r"(no-?reply|notifications?|mailer-daemon|postmaster|info|admin|accounts?|billing|payroll|support|hr|sales)@", email)):
+        csid = self._staff_csid(email, name)
+        key = f"csid:{csid}" if csid else (email or (" ".join(t.lower() for t in toks) if len(toks) >= 2 else None))
+        if not key or (not csid and email and re.match(r"(no-?reply|notifications?|mailer-daemon|postmaster|info|admin|accounts?|billing|payroll|support|hr|sales)@", email)):
             return None
         if key not in self.person_id:
-            side = self._side(email)
+            side = "CS_STAFF" if csid else self._side(email)
             self.side_count[side] += 1
-            self.person_id[key] = f"<{side}_PERSON_{self.side_count[side]}>"
+            self.person_id[key] = f"<CS_STAFF_{self.side_count[side]}>" if csid else f"<{side}_PERSON_{self.side_count[side]}>"
+            if csid:   # the roster name, so mentions are caught even when the display name is blank
+                self._register_name(self.person_id[key], [t for t in _tokens(self.staff_name.get(csid, "")) if t.lower() not in STOP])
         pid = self.person_id[key]
+        if csid and email:
+            self.person_id.setdefault(email, pid)       # so the address itself maps to the same placeholder
         toks = [t for t in toks if t.lower() not in STOP]     # "Cloudstaff Legal" is a mailbox, not a person
         if not toks:
-            return None
-        if len(toks) >= 2:
-            self.full_names.setdefault(" ".join(t.lower() for t in toks), pid)
-            self.full_names.setdefault(f"{toks[0].lower()} {toks[-1].lower()}", pid)
-        for t in toks:
-            if t.lower() not in self.common and len(t) >= 3:
-                self.short_names[pid].add(t.lower())
+            return pid if csid else None
+        self._register_name(pid, toks)
         h = HANDLE.search(name or "")
         handle = h.group(1) if h else (local if pid.startswith("<CS_") and local.isalpha() else "")
         if handle and handle.lower() not in self.common and handle.lower() not in {"mystaff", "cloudstaff"}:
             self.short_names[pid].add(handle.lower())
             if pid.startswith("<CS_"):
                 # Cloudstaff handles are nickname + surname initial(s): JazzyB -> Jazzy, EmmsR -> Emms
-                self.cs_nicknames.setdefault(handle.lower(), pid)
+                self.cs_nicknames[handle.lower()].add(pid)
                 nick = re.sub(r"[A-Z]{1,2}$", "", handle) if re.search(r"[a-z][A-Z]{1,2}$", handle) else ""
                 if len(nick) >= 3 and nick.lower() not in self.common:
-                    self.cs_nicknames.setdefault(nick.lower(), pid)
+                    self.cs_nicknames[nick.lower()].add(pid)
         if local and local.isalnum() and len(local) >= 4 and local.lower() not in self.common:
             self.short_names[pid].add(local.lower())
         return pid
+
+    def _pick(self, pids: set, generic: str = "<PERSON>") -> str:
+        """One placeholder for a name that may belong to several people: theirs when all the candidates
+        are the same person (same first + last name, e.g. two addresses), else a generic tag."""
+        if len(pids) == 1:
+            return next(iter(pids))
+        if len({self.pid_name.get(p, p) for p in pids}) == 1:
+            return min(pids)
+        self.stats["ambiguous_name"] += 1
+        return generic
 
     # --------------------------------------------------------- apply
     def scrub_text(self, t: str, th: int | None = None, client: str | None = None) -> str:
@@ -196,7 +304,9 @@ class Scrubber:
         # emails of known people -> their placeholder (before the generic regex)
         t = EMAIL.sub(lambda m: self.person_id.get(m.group(0).lower().rstrip("."), m.group(0)), t)
         t = regex_scrub(t)
-        # full names anywhere: scan capitalised word runs
+        here = self.thread_people.get(int(th), set()) if th is not None else set()
+        # full names anywhere: scan capitalised word runs. Two people can share a full name (or one person
+        # has two addresses): prefer this thread's participant, else the first placeholder.
         def full(m: re.Match) -> str:
             words = m.group(0).split()
             lw = [w.lower().strip(".,") for w in words]
@@ -204,23 +314,29 @@ class Scrubber:
                 for i in range(len(lw) - n + 1):
                     k = " ".join(lw[i:i + n])
                     if k in self.full_names:
-                        return " ".join(words[:i] + [self.full_names[k]] + words[i + n:])
+                        pids = self.full_names[k]
+                        pid = self._pick(pids & here) if pids & here else min(pids)
+                        return " ".join(words[:i] + [pid] + words[i + n:])
             return m.group(0)
         t = re.sub(r"[A-ZÀ-Ý][\w'’-]+(?:\s+\(?[A-Z][\w'’-]+\)?){1,3}", full, t)
-        # single names / handles of this thread's participants
-        if th is not None:
-            alias = {}
-            for pid in self.thread_people.get(int(th), ()):
+        # single names / handles of this thread's participants; a name two different participants share
+        # ("Anna" for two Annas) becomes <PERSON> rather than one of them
+        if here:
+            cand = defaultdict(set)
+            for pid in here:
                 for s in self.short_names.get(pid, ()):
-                    alias.setdefault(s, pid)
-            if alias:
-                pat = re.compile(r"(?<![\w<])(" + "|".join(sorted(map(re.escape, alias), key=len, reverse=True)) + r")(?![\w>])", re.I)
+                    cand[s].add(pid)
+            alias = {s: self._pick(p) for s, p in cand.items()}
+            pat = re.compile(r"(?<![\w<])(" + "|".join(sorted(map(re.escape, alias), key=len, reverse=True)) + r")(?![\w>])", re.I) if alias else None
+            if pat:
                 t = pat.sub(lambda m: alias[m.group(1).lower()] if (m.group(1)[0].isupper() or len(m.group(1)) >= 5) else m.group(1), t)
-        # Cloudstaff handles and nicknames in every thread (staff are referred to across threads)
+        # Cloudstaff handles and nicknames in every thread (staff are referred to across threads); a
+        # nickname several staff share becomes a generic <CS_PERSON>
         if self.cs_nicknames:
             if not hasattr(self, "_cs_pat"):
+                self._cs_alias = {k: self._pick(v, "<CS_PERSON>") for k, v in self.cs_nicknames.items()}
                 self._cs_pat = re.compile(r"(?<![\w<])(" + "|".join(sorted(map(re.escape, self.cs_nicknames), key=len, reverse=True)) + r")(?![\w>])", re.I)
-            t = self._cs_pat.sub(lambda m: self.cs_nicknames[m.group(1).lower()] if m.group(1)[0].isupper() else m.group(1), t)
+            t = self._cs_pat.sub(lambda m: self._cs_alias[m.group(1).lower()] if m.group(1)[0].isupper() else m.group(1), t)
         # company names
         own = name_key(self.client_names.get(client, "")) if client else ""
         low = t.lower()
@@ -235,6 +351,8 @@ class Scrubber:
                     t = re.sub(pat, lambda m: tok if m.group(0)[0].isupper() else m.group(0), t, flags=re.I)
                 low = t.lower()
         t = re.sub(r"(<[A-Z_]+_\d+>)(\s+\1)+", r"\1", t)     # "<P_1> <P_1>" (first + last name) -> one
+        # a generic tag right next to a specific one is the other half of that person's name
+        t = re.sub(r"(<[A-Z_]+_\d+>)\s+<(?:CS_)?PERSON>|<(?:CS_)?PERSON>\s+(<[A-Z_]+_\d+>)", lambda m: m.group(1) or m.group(2), t)
         # last layer: remaining person names found by spaCy NER
         if self.nlp is not None and len(t) > 3:
             doc = self.nlp(t[:20000])
@@ -250,8 +368,14 @@ class Scrubber:
         out = dict(d)
         out["client"] = "<CLIENT_COMPANY>"
         out["subjects"] = self.scrub_text(d.get("subjects", ""), th, client_code)
-        out["messages"] = [{"when": m.get("when", ""), "from": self.scrub_text(m.get("from", ""), th, client_code),
-                            "text": self.scrub_text(m.get("text", ""), th, client_code)} for m in d.get("messages", [])]
+        out["messages"] = []
+        for m in d.get("messages", []):
+            frm = self.scrub_text(m.get("from", ""), th, client_code)
+            if "<CS_STAFF_" in frm:      # staff writing from a client address: say so in the sender label
+                frm = re.sub(r"^client\??\s*\(", "Cloudstaff staff (", frm)
+                self.stats["staff_sender_relabelled"] += frm.startswith("Cloudstaff staff")
+            out["messages"].append({"when": m.get("when", ""), "from": frm,
+                                    "text": self.scrub_text(m.get("text", ""), th, client_code)})
         return out
 
     def mapping(self) -> pd.DataFrame:
@@ -270,7 +394,7 @@ def leak_report(texts: list[str], scrubber: Scrubber, sample_out: Path | None = 
     for t in texts:
         counts["emails"] += len(EMAIL.findall(t))
         counts["urls"] += len(URL.findall(t))
-        counts["phones"] += sum(1 for m in PHONE.finditer(t) if _phone_ok(m))
+        counts["phones"] += sum(1 for m in PHONE.finditer(t) if _phone_ok(m)) + len(TEL_LINK.findall(t))
         for w in re.findall(r"\b[A-Z][a-z]{2,}\b", t):
             if w.lower() in first_names and w.lower() not in scrubber.common:
                 known_left[w] += 1
@@ -295,6 +419,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--no-ner", action="store_true", help="skip the spaCy person-name layer")
+    ap.add_argument("--no-roster", action="store_true", help="skip the StaffCentral staff roster")
     args = ap.parse_args()
     msgs = pd.read_parquet(args.threads / "messages.parquet", columns=["thread_id", "from_email", "from_name", "to", "cc"])
     th_client = pd.read_parquet(args.signals / "thread_summary.parquet", columns=["thread_id", "client"]).set_index("thread_id").client
@@ -309,7 +434,8 @@ def main() -> None:
         cap.update(w.lower() for w in re.findall(r"(?<![A-Za-z])[A-Z][a-z]{2,}(?![A-Za-z])", t))
     # lower case in at least 1 of 5 uses: names almost never appear in lower case, ordinary words often do
     common = {w for w, n in lower.items() if n >= 25 and n >= 0.2 * cap[w]}
-    sc = Scrubber(msgs, load_clients(), common_words=common, ner=not args.no_ner)
+    roster = load_roster(cache=args.threads.parent / "staff_roster.parquet") if not args.no_roster else None
+    sc = Scrubber(msgs, load_clients(), common_words=common, ner=not args.no_ner, roster=roster)
     args.out.mkdir(parents=True, exist_ok=True)
     before, after = [], []
     for p in sorted(args.batches.glob("*.jsonl")):
@@ -322,7 +448,7 @@ def main() -> None:
                 after += [m["text"] for m in s["messages"]]
     sc.mapping().to_parquet(args.out / "people.parquet")
     print(f"scrubbed {len(after):,} messages; {len(sc.person_id):,} known people "
-          f"({dict(sc.side_count)}), {len(sc.company_keys):,} company names")
+          f"({dict(sc.side_count)}), {len(sc.company_keys):,} company names; {dict(sc.stats)}")
     if args.check:
         print("\nBEFORE scrubbing:")
         leak_report(before, sc)

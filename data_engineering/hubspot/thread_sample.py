@@ -1,8 +1,10 @@
 """LLM reading of a sample of useful threads, to test the subject-line topic rules and find what
 the categories miss. Run by in-session Claude agents (no API key), like complaints.py.
 
-    python thread_sample.py prep  --work <scratch> --out <work>/tsample [--n 400] [--batches 8]
+    python thread_sample.py prep  --work <scratch> --out <work>/tsample [--n 400] [--batches 8] [--brief v2]
+                                  [--reuse <old>/sample.parquet [--ids ids.txt]]
         writes brief.md, batches/bNN.jsonl (one thread digest per line), sample.parquet
+        (then run scrub.py on batches/ and give agents the scrubbed copies)
     (agents read brief.md + one batch, write out/bNN.jsonl)
     python thread_sample.py merge --out <work>/tsample
         validates, joins to the rule labels, prints rule-vs-LLM agreement and what the LLM found,
@@ -19,6 +21,7 @@ import re
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -80,18 +83,223 @@ Judge from the content, not just the subject line. Write JSONL, one line per inp
 """
 
 
-def digest(msgs: pd.DataFrame, max_msg: int = 600, max_total: int = 6000) -> list[dict]:
-    out, total = [], 0
-    for r in msgs.itertuples():
+# ---------------------------------------------------------------- brief v2 (2026-12-03)
+# Changes from v1: a subtopic per topic; precise definitions of add / reduce staff with a separate
+# replacement signal; churn_risk is no longer asked for (churn_risk() derives it from the labels); outcome
+# decided by a fixed order of checks; a short evidence quote for every signal; Cloudstaff staff writing
+# from a client address are labelled "Cloudstaff staff (...)" by scrub.py.
+SUBTOPICS = {
+    "recruitment": ["new_role_request", "candidates_and_interviews", "offer_and_start_date", "role_on_hold_or_cancelled", "replacement_hire"],
+    "onboarding_it": ["start_setup", "equipment", "system_access", "it_issue_or_outage"],
+    "attendance_leave": ["leave_request", "absence_or_sick", "lateness_or_schedule", "overtime", "power_or_internet_outage", "holidays"],
+    "staff_performance": ["quality_concern", "coaching_or_review", "incident_or_misconduct", "praise"],
+    "compensation_rewards": ["pay_rise", "bonus_or_incentive", "salary_or_payroll_query"],
+    "billing": ["invoice_query", "disputed_charge", "late_or_missed_payment", "credit_or_refund", "price_change", "suspension_notice", "invoice_contacts_or_setup"],
+    "contract_sow": ["new_contract_or_sow", "renewal", "amendment_or_terms", "notice_or_termination_terms"],
+    "offboarding_disengagement": ["staff_resignation", "client_ends_staff", "reduce_headcount", "contract_ending", "replacement_of_leaver"],
+    "account_management": ["check_in_or_review", "new_contact", "feedback_or_nps", "meeting_scheduling", "account_planning"],
+    "training_development": ["training_request", "training_progress"],
+    "staff_work_output": ["task_or_report", "work_query", "handover"],
+    "sales_prospecting": ["new_role_pricing", "proposal_or_quote", "expansion_discussion", "new_prospect"],
+    "hr_staff_welfare": ["wellbeing", "documents_and_ids", "benefits", "events_or_engagement", "staff_query"],
+    "other": [],
+}
+for _v in SUBTOPICS.values():
+    _v.append("other")
+SIGNALS_V2 = ["complaint", "escalation_to_management", "praise", "add_staff", "replacement_staff", "reduce_staff",
+              "price_or_cost_pushback", "payment_problem", "staff_performance_issue", "staff_attendance_issue",
+              "urgent_request", "staff_concern", "competitor_or_insourcing"]
+KEYS_V2 = ["th", "topic", "subtopic", "topic_2", "suggested_topic", "stage", "outcome", "signals", "evidence",
+           "client_sentiment", "nature", "summary", "confidence"]
+# v2.1 (2026-12-03, after the 20-batch pilot): staff_involved (placeholders, resolved to emails / CSID
+# locally by merge), reduce_reason, the competitor_or_insourcing signal, and digest fixes (first + last
+# messages of long threads, "(time unknown)", "Cloudstaff staff?", a follow-up note on unanswered threads)
+KEYS_V21 = KEYS_V2 + ["staff_involved", "reduce_reason"]
+REDUCE_REASONS = ["cost_or_budget", "staff_performance", "client_business_change", "work_ended", "restructure",
+                  "moving_to_competitor_or_inhouse", "not_stated", "other"]
+PLACEHOLDER = re.compile(r"<(CS_STAFF|CS_PERSON)_\d+>")
+
+BRIEF_V2 = f"""# Brief v2.1: label an email thread between Cloudstaff and a client
+
+Cloudstaff places offshore staff (mostly in the Philippines) with client businesses. Each input line is
+ONE email thread, rebuilt from logged emails: `messages` lists every message oldest first, with who wrote it
+(`from`: Cloudstaff / Cloudstaff staff / client / other / unknown, plus the sender) and the text (quoted
+history and most signatures removed; long texts are cut). "Cloudstaff staff" is an offshore staff member
+writing from the address the client gave them ("Cloudstaff staff?" = probably one). Names, emails and
+companies are replaced by placeholders such as <CS_PERSON_3>, <CS_STAFF_4>, <CLIENT_PERSON_7>,
+<CLIENT_COMPANY>, <PERSON>; read them as people/companies.
+- A time shown as "(time unknown)" means only the date was recorded: do not rely on the order of messages
+  within that day.
+- Long threads show the first messages and the last ones, with "[... N messages in between not shown]".
+- Some threads have a "note": what happened OUTSIDE the thread (an email to the same contact under another
+  subject, a call or meeting). Use it for "outcome": if Cloudstaff followed up with this contact or held a
+  call/meeting, the client's last request is probably not unanswered.
+Read the whole thread, then label it.
+
+Labels: one JSON object per thread, keys exactly as below.
+- "th": copy from input
+- "topic": the main subject, one of {list(TOPICS)}
+  {json.dumps(TOPICS, indent=1)}
+- "subtopic": one of the subtopics of the chosen topic (or "other"):
+  {json.dumps(SUBTOPICS, indent=1)}
+- "topic_2": a second topic if the thread clearly covers two, else null
+- "suggested_topic": when topic is "other", a short name for what it is (2-4 words); else null
+- "stage": where the client relationship is in this thread, one of {STAGES}
+- "outcome": how the thread ends, one of {OUTCOMES}. Look at the LAST substantive message (ignore plain
+  "thanks" / "noted") and take the FIRST of these that fits:
+    1. resolved: the request is answered or the issue fixed, nothing is left to do
+    2. moved_to_call_or_meeting: the thread ends by setting up or pointing to a call or meeting
+    3. awaiting_cloudstaff: the client asked for something (question, request, complaint) and no Cloudstaff
+       answer follows
+    4. awaiting_client: Cloudstaff asked the client for something (decision, approval, document, feedback)
+       and no client answer follows
+    5. in_progress: next steps are agreed and under way (recruitment running, fix being worked on), and
+       nobody is waiting on a specific reply
+    6. unclear
+- "signals": list (may be empty) from {SIGNALS_V2}. Only mark what the thread shows, not what might happen:
+  - complaint: the CLIENT is unhappy with Cloudstaff's service, a staff member, billing or a process and says so
+  - escalation_to_management: the issue is raised to a manager / director on either side, or the client asks to
+  - praise: the client praises Cloudstaff or a staff member
+  - add_staff: an EXISTING client asks for, approves or confirms MORE headcount than it has now: a new
+    role, an extra person in an existing role, or a team expansion. This includes recruiting for a role the
+    thread says is new, and the client asking for a quote or pricing for extra headcount (even before it
+    approves). NOT a replacement for someone who left (that is replacement_staff), NOT temporary cover, NOT
+    Cloudstaff offering extra staff that the client does not take up in the thread, NOT staff moving to
+    Cloudstaff from another provider or from the client's own team (a transfer, not growth), NOT a new
+    prospect's first role (that is sales)
+  - replacement_staff: hiring or arranging someone to replace a staff member who left or is leaving
+    (headcount stays the same)
+  - reduce_staff: the client ends, cuts or will not replace staff, or ends / will not renew the contract, so
+    headcount goes DOWN. A resignation counts only if the client says it will not replace the person
+  - price_or_cost_pushback: the client questions or resists price, rates, a pay rise cost or fees
+  - payment_problem: an invoice is overdue, a payment failed or bounced, or suspension for non-payment
+  - staff_performance_issue: concern about a staff member's work quality or conduct
+  - staff_attendance_issue: concern about absence, lateness, unplanned leave or outages
+  - urgent_request: the client marks something as urgent / ASAP / today
+  - staff_concern: a message from "Cloudstaff staff" raises a problem or dissatisfaction: their own
+    equipment, internet, pay, workload or treatment, or a concern on the client's behalf about another staff
+    member or Cloudstaff's service. (Use complaint only for the client's own people.)
+  - competitor_or_insourcing: the client mentions another staffing provider, a cheaper quote elsewhere, or
+    bringing the work in-house / hiring locally instead
+- "evidence": an object with one entry per signal in "signals": the signal -> a short quote (max 15 words)
+  from the thread that shows it. {{}} when signals is empty
+- "staff_involved": list of the placeholders (<CS_STAFF_n> or <CS_PERSON_n>, exactly as written) of the
+  OFFSHORE staff members this thread is about: being hired, replaced, ended, praised, complained about, on
+  leave, getting a pay rise, etc. Not the account managers, recruiters or billing people who are just
+  writing. [] if none, or if they appear only as a generic <PERSON>
+- "reduce_reason": when "reduce_staff" is in signals, why, one of {REDUCE_REASONS}
+  (not_stated if the thread does not say); otherwise null
+- "client_sentiment": the client's tone overall, one of {SENTIMENT}
+- "nature": what kind of conversation this really is, one of {NATURE}
+  (staff_member_writing = the offshore staff member is writing, often as "Cloudstaff staff")
+- "summary": one plain sentence, max 25 words, what the thread is about and how it ends
+- "confidence": 0-1
+
+Judge from the content, not just the subject line. Do not guess churn risk; it is worked out later from
+these labels. Write JSONL, one line per input line, same order.
+"""
+
+
+def churn_risk(signals: list, sentiment: str, subtopic: str | None = None) -> str:
+    """Churn risk from the labels (not asked of the model), as a transparent rule:
+    high   = the client is cutting headcount or ending / not renewing the contract
+    medium = a complaint or price pushback together with negative/mixed sentiment or an escalation,
+             or a payment problem with negative sentiment, or a competitor / in-house mention
+    low    = any single warning sign (complaint, escalation, price pushback, payment problem,
+             staff performance issue, negative sentiment)
+    none   = otherwise"""
+    s = set(signals or [])
+    neg = sentiment in ("negative", "mixed")
+    if "reduce_staff" in s or "reduce_or_end_staff" in s or subtopic in ("client_ends_staff", "reduce_headcount", "contract_ending"):
+        return "high"
+    if ({"complaint", "price_or_cost_pushback"} & s and (neg or "escalation_to_management" in s)) \
+            or ("payment_problem" in s and sentiment == "negative") or "competitor_or_insourcing" in s:
+        return "medium"
+    if {"complaint", "escalation_to_management", "price_or_cost_pushback", "payment_problem",
+            "staff_performance_issue"} & s or sentiment == "negative":
+        return "low"
+    return "none"
+
+
+def validate(d: dict) -> list[str]:
+    """Schema errors of one label record; v1 or v2 by its keys."""
+    v2 = "subtopic" in d
+    v21 = "staff_involved" in d
+    keys, sigs = (KEYS_V21 if v21 else KEYS_V2, SIGNALS_V2) if v2 else (KEYS, SIGNALS)
+    errs = []
+    if v21:
+        si = d.get("staff_involved")
+        if not isinstance(si, list) or any(not isinstance(x, str) or not PLACEHOLDER.fullmatch(x) for x in si):
+            errs.append("staff_involved")
+        rr = d.get("reduce_reason")
+        if ("reduce_staff" in (d.get("signals") or [])) != (rr is not None) or (rr is not None and rr not in REDUCE_REASONS):
+            errs.append("reduce_reason")
+    if set(d) != set(keys):
+        errs.append(f"keys {sorted(set(d) ^ set(keys))}")
+    if d.get("topic") not in TOPICS:
+        errs.append("topic")
+    elif v2 and d.get("subtopic") not in SUBTOPICS[d["topic"]]:
+        errs.append("subtopic")
+    if d.get("stage") not in STAGES:
+        errs.append("stage")
+    if d.get("outcome") not in OUTCOMES:
+        errs.append("outcome")
+    if not isinstance(d.get("signals"), list) or any(x not in sigs for x in d.get("signals", [])):
+        errs.append("signals")
+    if v2 and (not isinstance(d.get("evidence"), dict) or set(d["evidence"]) - set(d.get("signals") or [])):
+        errs.append("evidence")
+    if d.get("client_sentiment") not in SENTIMENT:
+        errs.append("sentiment")
+    if d.get("nature") not in NATURE:
+        errs.append("nature")
+    return errs
+
+
+CS_DISPLAY = re.compile(r"\(\s*[A-Za-z]{3,}\s*\)")   # Cloudstaff display names: "Anna (AnnaF) Flores"
+
+
+def digest(msgs: pd.DataFrame, max_msg: int = 600, max_total: int = 6000, head: int = 2) -> tuple[list[dict], list[int]]:
+    """Thread digest for the labeller, and the positions (in msgs) of the messages it shows.
+
+    When the thread is too long, it keeps the first `head` messages and as many of the LAST messages as fit,
+    with a marker for the middle, since how a thread ends decides its outcome. Messages whose time was not
+    recorded (date only) show "(time unknown)". A client-address sender with a Cloudstaff-style display
+    name but no roster match shows as "Cloudstaff staff?"."""
+    items, rows, seen = [], [], set()
+    for k, r in enumerate(msgs.itertuples()):
         t = re.sub(r"\n{2,}", "\n", trim_sig(r.own or "")).strip()[:max_msg]
-        who = {"cloudstaff": "Cloudstaff", "client": "client", "client?": "client"}.get(r.party, r.party)
         name = next((x for x in (r.from_name, r.from_email) if isinstance(x, str) and x.strip()), "?")
-        out.append({"when": str(r.sent)[:16], "from": f"{who} ({name})", "text": t})
-        total += len(t)
-        if total > max_total:
-            out.append({"when": "", "from": "", "text": f"[... {len(msgs) - len(out)} more messages not shown]"})
+        dup = (str(r.from_email).lower(), re.sub(r"\W+", " ", t).strip().lower())
+        if dup in seen:      # the same words from the same sender, logged again under another key
+            continue
+        seen.add(dup)
+        rows.append(k)
+        who = {"cloudstaff": "Cloudstaff", "client": "client", "client?": "client",
+               "cs_staff": "Cloudstaff staff"}.get(r.party, r.party)
+        if r.party in ("client", "client?") and CS_DISPLAY.search(str(r.from_name or "")):
+            who = "Cloudstaff staff?"
+        sent = pd.Timestamp(r.sent) if pd.notna(r.sent) else None
+        date_only = bool(getattr(r, "sent_is_date_only", False)) or (sent is not None and sent.hour == 0 and sent.minute == 0)
+        when = "" if sent is None else (f"{sent:%Y-%m-%d} (time unknown)" if date_only else f"{sent:%Y-%m-%d %H:%M}")
+        items.append({"when": when, "from": f"{who} ({name})", "text": t})
+    if sum(len(x["text"]) for x in items) <= max_total:
+        return items, rows
+    keep_head = list(range(min(head, len(items))))
+    budget = max_total - sum(len(items[i]["text"]) for i in keep_head)
+    tail = []
+    for i in range(len(items) - 1, len(keep_head) - 1, -1):
+        if budget - len(items[i]["text"]) < 0 and tail:
             break
-    return out
+        budget -= len(items[i]["text"])
+        tail.append(i)
+    tail.reverse()
+    pos = keep_head + tail
+    hidden = len(items) - len(pos)
+    out = [items[i] for i in keep_head]
+    if hidden:
+        out.append({"when": "", "from": "", "text": f"[... {hidden} messages in between not shown]"})
+    out += [items[i] for i in tail]
+    return out, [rows[i] for i in pos]
 
 
 def prep(args) -> None:
@@ -99,14 +307,44 @@ def prep(args) -> None:
     cat = pd.read_parquet(W / "catalog" / "thread_catalog.parquet")
     ms = pd.read_parquet(W / "signals" / "message_signals.parquet")
     names = load_clients().drop_duplicates("shortcode").set_index("shortcode").client_name
-    w = cat[cat.worthwhile]
-    sizes = w.topic.value_counts()
-    alloc = (sizes / sizes.sum() * args.n).round().clip(lower=15).astype(int)
-    alloc["other"] = max(alloc.get("other", 0), int(args.n * 0.2))
-    alloc = alloc.clip(upper=sizes)
-    s = pd.concat([w[w.topic == k].sample(v, random_state=11) for k, v in alloc.items()])
-    s["weight"] = s.topic.map(sizes / alloc)
-    s = s.sample(frac=1, random_state=5)
+    if args.all:
+        # full run: every worthwhile thread plus client threads with no Cloudstaff reply in the thread
+        # (followup.py), shuffled so any first N batches are a random pilot. --append: only threads not
+        # already in the run (e.g. after confirming unmatched domains), in new batches after the last one.
+        from followup import unanswered_threads
+        un = unanswered_threads(cat)
+        s = cat[cat.worthwhile | cat.thread_id.isin(un.thread_id)].copy()
+        s["run_group"] = np.where(s.worthwhile, "worthwhile", "unanswered")
+        if args.append and (args.out / "sample.parquet").exists():
+            s = s[~s.thread_id.isin(pd.read_parquet(args.out / "sample.parquet").thread_id)]
+            if s.empty:
+                sys.exit("no new threads to add")
+        s = s.sample(frac=1, random_state=7)
+        s["weight"] = 1.0
+        args.batches = -(-len(s) // args.batch_size)
+        alloc = s.run_group.value_counts()
+    elif args.reuse:
+        # the same threads as an earlier sample (thread ids are stable when steps 1-6 are re-run on the
+        # same xlsx; the subject check below catches a mismatch), optionally only some of them
+        s = pd.read_parquet(args.reuse)
+        if args.ids:
+            keep = {int(x) for x in Path(args.ids).read_text().split()}
+            s = s[s.thread_id.isin(keep)]
+        now = cat.set_index("thread_id").subjects.reindex(s.thread_id).str[:300].values
+        same = (now == s.subjects.str[:300].values).mean()
+        print(f"reusing {len(s)} threads; subjects unchanged for {same:.1%}")
+        if same < 0.99:
+            sys.exit("thread ids no longer match the earlier sample; rebuild from the same xlsx")
+        alloc = s.topic.value_counts()
+    else:
+        w = cat[cat.worthwhile]
+        sizes = w.topic.value_counts()
+        alloc = (sizes / sizes.sum() * args.n).round().clip(lower=15).astype(int)
+        alloc["other"] = max(alloc.get("other", 0), int(args.n * 0.2))
+        alloc = alloc.clip(upper=sizes)
+        s = pd.concat([w[w.topic == k].sample(v, random_state=11) for k, v in alloc.items()])
+        s["weight"] = s.topic.map(sizes / alloc)
+        s = s.sample(frac=1, random_state=5)
     m = ms[ms.thread_id.isin(s.thread_id)].copy()
     m["sent"] = pd.to_datetime(m.sent)
     m = m.sort_values(["thread_id", "sent", "pos"], ascending=[True, True, False])
@@ -114,24 +352,51 @@ def prep(args) -> None:
     out = args.out
     (out / "batches").mkdir(parents=True, exist_ok=True)
     (out / "out").mkdir(exist_ok=True)
-    (out / "brief.md").write_text(BRIEF, encoding="utf-8")
-    lines = []
+    (out / "brief.md").write_text(BRIEF_V2 if args.brief == "v2" else BRIEF, encoding="utf-8")
+    notes = {}
+    if (W / "catalog" / "unanswered.parquet").exists():
+        notes = pd.read_parquet(W / "catalog" / "unanswered.parquet").set_index("thread_id").note.to_dict()
+    lines, index = [], []
     for r in s.itertuples():
         g = by.get(r.thread_id)
-        lines.append({"th": int(r.thread_id), "client": names.get(r.client, r.client),
-                      "subjects": r.subjects[:300], "messages": digest(g) if g is not None else []})
+        msgs, pos = digest(g) if g is not None else ([], [])
+        d = {"th": int(r.thread_id), "client": names.get(r.client, r.client), "subjects": r.subjects[:300]}
+        if r.thread_id in notes:
+            d["note"] = notes[r.thread_id]      # what happened outside the thread (followup.py); no personal data
+        d["messages"] = msgs
+        lines.append(d)
+        # local link from each digest message back to the original email: mkey (sender + message key,
+        # stable across re-exports) and the xlsx row of the HubSpot email it came from
+        for i, p in enumerate(pos):
+            index.append({"th": int(r.thread_id), "msg_no": i, "mkey": g.mkey.iat[p], "row": int(g.row.iat[p]),
+                          "sent": g.sent.iat[p]})
+    first = 0
+    if args.all and args.append:
+        old = sorted(int(p.stem[1:]) for p in (out / "batches").glob("b*.jsonl"))
+        first = (old[-1] + 1) if old else 0
+        args.batches = -(-len(s) // args.batch_size)
+    # never sent to a model: holds sender addresses
+    idx = pd.DataFrame(index)
+    if args.append and (out / "index.parquet").exists():
+        idx = pd.concat([pd.read_parquet(out / "index.parquet"), idx], ignore_index=True)
+    idx.to_parquet(out / "index.parquet")
+    width = 3 if args.all or args.batches > 99 else 2
     for b in range(args.batches):
-        with open(out / "batches" / f"b{b:02d}.jsonl", "w", encoding="utf-8") as f:
-            for d in lines[b::args.batches]:
+        part = lines[b * args.batch_size:(b + 1) * args.batch_size] if args.all else lines[b::args.batches]
+        with open(out / "batches" / f"b{first + b:0{width}d}.jsonl", "w", encoding="utf-8") as f:
+            for d in part:
                 f.write(json.dumps(d, ensure_ascii=False) + "\n")
-    s.drop(columns=["subjects"]).assign(subjects=s.subjects.values).to_parquet(out / "sample.parquet")
-    print(f"{len(s)} threads in {args.batches} batches; allocation: {alloc.to_dict()}")
+    s = s.drop(columns=["subjects"]).assign(subjects=s.subjects.values)
+    if args.append and (out / "sample.parquet").exists():
+        s = pd.concat([pd.read_parquet(out / "sample.parquet"), s], ignore_index=True)
+    s.to_parquet(out / "sample.parquet")
+    print(f"{len(lines)} threads in {args.batches} batches from b{first:0{width}d}; allocation: {alloc.to_dict()}")
 
 
 def read_labels(folder: Path) -> tuple[dict, list]:
     """Valid label records by thread id, and the invalid ones, from one agent output folder."""
     got, bad = {}, []
-    for p in sorted(folder.glob("b??.jsonl")):
+    for p in sorted(x for x in folder.glob("b*.jsonl") if re.fullmatch(r"b\d+", x.stem)):
         for line in open(p, encoding="utf-8"):
             if not line.strip():
                 continue
@@ -140,21 +405,7 @@ def read_labels(folder: Path) -> tuple[dict, list]:
             except json.JSONDecodeError:
                 bad.append((p.stem, "not json"))
                 continue
-            errs = []
-            if set(d) != set(KEYS):
-                errs.append(f"keys {sorted(set(d) ^ set(KEYS))}")
-            if d.get("topic") not in TOPICS:
-                errs.append("topic")
-            if d.get("stage") not in STAGES:
-                errs.append("stage")
-            if d.get("outcome") not in OUTCOMES:
-                errs.append("outcome")
-            if not isinstance(d.get("signals"), list) or any(x not in SIGNALS for x in d.get("signals", [])):
-                errs.append("signals")
-            if d.get("client_sentiment") not in SENTIMENT:
-                errs.append("sentiment")
-            if d.get("nature") not in NATURE:
-                errs.append("nature")
+            errs = validate(d)
             if errs:
                 bad.append((p.stem, d.get("th"), ";".join(errs)))
             else:
@@ -174,10 +425,15 @@ def compare(args) -> None:
     ids = sorted(set(ref) & set(oth))
     a = pd.DataFrame([ref[i] for i in ids]).set_index("th")
     b = pd.DataFrame([oth[i] for i in ids]).set_index("th")
+    for x in (a, b):
+        x["churn_risk"] = [churn_risk(sg, se, st) for sg, se, st in
+                           zip(x.signals, x.client_sentiment, x.get("subtopic", pd.Series(None, index=x.index)))]
     wt = s.weight.reindex(ids)
-    print(f"compared on {len(ids)} threads (reference = out/)\n")
+    print(f"compared on {len(ids)} threads (reference = {args.ref}/)\n")
     rows = []
-    for col in ("topic", "stage", "outcome", "client_sentiment", "nature"):
+    for col in ("topic", "subtopic", "stage", "outcome", "client_sentiment", "nature", "churn_risk"):
+        if col not in a or col not in b:
+            continue
         eq = a[col] == b[col]
         rows.append({"field": col, "agree": eq.mean(), "agree_weighted": (eq * wt).sum() / wt.sum()})
     loose = (a.topic == b.topic) | (a.topic == b.topic_2) | (a.topic_2.notna() & (a.topic_2 == b.topic))
@@ -185,7 +441,7 @@ def compare(args) -> None:
     print(pd.DataFrame(rows).round(3).to_string(index=False))
     print("\nsignals: reference count, other-model count, both, recall (other finds ref), precision")
     srows = []
-    for sg in SIGNALS:
+    for sg in (SIGNALS_V2 if "subtopic" in a and "subtopic" in b else SIGNALS):
         ra = a.signals.map(lambda x: sg in x)
         rb = b.signals.map(lambda x: sg in x)
         both = (ra & rb).sum()
@@ -204,35 +460,7 @@ def compare(args) -> None:
 def merge(args) -> None:
     out = args.out
     s = pd.read_parquet(out / "sample.parquet").set_index("thread_id")
-    got, bad = {}, []
-    for p in sorted((out / "out").glob("b*.jsonl")):
-        for line in open(p, encoding="utf-8"):
-            if not line.strip():
-                continue
-            try:
-                d = json.loads(line)
-            except json.JSONDecodeError:
-                bad.append((p.stem, "not json"))
-                continue
-            errs = []
-            if set(d) != set(KEYS):
-                errs.append(f"keys {sorted(set(d) ^ set(KEYS))}")
-            if d.get("topic") not in TOPICS:
-                errs.append("topic")
-            if d.get("stage") not in STAGES:
-                errs.append("stage")
-            if d.get("outcome") not in OUTCOMES:
-                errs.append("outcome")
-            if not isinstance(d.get("signals"), list) or any(x not in SIGNALS for x in d.get("signals", [])):
-                errs.append("signals")
-            if d.get("client_sentiment") not in SENTIMENT:
-                errs.append("sentiment")
-            if d.get("nature") not in NATURE:
-                errs.append("nature")
-            if errs:
-                bad.append((p.stem, d.get("th"), ";".join(errs)))
-            else:
-                got[int(d["th"])] = d
+    got, bad = read_labels(out / "out")
     missing = sorted(set(s.index) - set(got))
     print(f"valid {len(got)} / {len(s)}; invalid {len(bad)}; missing {len(missing)}")
     for b in bad[:10]:
@@ -242,6 +470,20 @@ def merge(args) -> None:
     j = j.rename(columns={"topic_llm": "llm_topic"}) if "topic_llm" in j else j
     j["rule_topic"] = s.topic.reindex(j.index)
     j["llm_topic"] = lab.topic.reindex(j.index)
+    j["churn_risk"] = [churn_risk(a, b, c) for a, b, c in
+                       zip(j.signals, j.client_sentiment, j.get("subtopic", pd.Series(None, index=j.index)))]
+    people = out / "scrubbed" / "people.parquet"
+    if "staff_involved" in j and people.exists():
+        # placeholders back to real addresses and StaffCentral CSIDs (local only; the model never saw them)
+        pp = pd.read_parquet(people).groupby("placeholder").key.agg(list)
+        def resolve(phs, want):
+            keys = [k for ph in (phs if isinstance(phs, (list, np.ndarray)) else []) for k in pp.get(ph, [])]
+            return [k[5:] for k in keys if k.startswith("csid:")] if want == "csid" else [k for k in keys if "@" in k]
+        j["staff_involved_emails"] = j.staff_involved.map(lambda x: resolve(x, "email"))
+        j["staff_involved_csid"] = j.staff_involved.map(lambda x: resolve(x, "csid"))
+        n = j.staff_involved.map(lambda x: len(x) if isinstance(x, (list, np.ndarray)) else 0)
+        print(f"staff_involved: {(n > 0).mean():.0%} of threads name a staff member; "
+              f"{(j.staff_involved_emails.map(len) > 0).sum()} resolve to an email, {(j.staff_involved_csid.map(len) > 0).sum()} to a CSID")
     j.reset_index().to_parquet(out / "labels.parquet")
     pd.set_option("display.width", 250)
     wt = j.weight
@@ -272,6 +514,12 @@ def main() -> None:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--n", type=int, default=400)
     p.add_argument("--batches", type=int, default=8)
+    p.add_argument("--brief", choices=["v1", "v2"], default="v2")
+    p.add_argument("--reuse", type=Path, help="sample.parquet of an earlier sample: label the same threads")
+    p.add_argument("--ids", type=Path, help="with --reuse: text file of thread ids to keep")
+    p.add_argument("--all", action="store_true", help="full run: every worthwhile thread, shuffled")
+    p.add_argument("--batch-size", type=int, default=45, help="with --all: threads per batch")
+    p.add_argument("--append", action="store_true", help="with --all: add only threads not yet in the run")
     p = sub.add_parser("merge")
     p.add_argument("--out", type=Path, required=True)
     p = sub.add_parser("compare")

@@ -117,14 +117,15 @@ def build(args) -> None:
     names = clients.drop_duplicates("shortcode").set_index("shortcode").client_name
 
     # ---- email events (client threads only)
-    em = ms[ms.thread_client.notna() & ms.party.isin(["cloudstaff", "client", "client?"])].copy()
+    em = ms[ms.thread_client.notna() & ms.party.isin(["cloudstaff", "client", "client?", "cs_staff"])].copy()
     comp_path = args.signals.parent / "cmp" / "complaints.parquet"
     if comp_path.exists():
         comp = pd.read_parquet(comp_path)[["mkey", "is_complaint", "target", "severity", "churn_threat",
                                            "disengagement_notice"]]
         em = em.merge(comp.drop_duplicates("mkey"), on="mkey", how="left")
     em["event"] = "email " + em.party.str.replace("?", "", regex=False).map({"cloudstaff": "from Cloudstaff",
-                                                                             "client": "from client"})
+                                                                             "client": "from client",
+                                                                             "cs_staff": "from Cloudstaff staff"})
     em["date"] = pd.to_datetime(em.sent).dt.normalize()
     em = em.rename(columns={"thread_client": "client", "Username": "owner", "from_email": "contact"})
     em["title"] = em.subject

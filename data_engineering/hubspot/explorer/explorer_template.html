@@ -537,7 +537,7 @@ function msgHtml(m, compAnswer) {
   if (m.apology) b.push(`<span class="badge b-apol"><i class="fa-solid fa-hand-holding-heart"></i> Apology: ${esc(m.apology)}</span>`);
   if (m.reply_h !== null && m.reply_h !== undefined) b.push(`<span class="badge b-reply"><i class="fa-solid fa-reply"></i> Replied in ${fmtH(m.reply_h)}</span>`);
   if (compAnswer !== undefined) b.push(`<span class="badge b-ok"><i class="fa-solid fa-flag-checkered"></i> First response to complaint: ${fmtH(compAnswer)}</span>`);
-  const who = m.party === 'client' ? 'Client' : m.party === 'cloudstaff' ? 'Cloudstaff' : 'Unknown sender';
+  const who = m.party === 'client' ? 'Client' : m.party === 'cloudstaff' ? 'Cloudstaff' : m.party === 'cs_staff' ? 'Cloudstaff staff (client address)' : 'Unknown sender';
   return `<div class="ev ${cls}"><div class="ev-top"><span class="when">${esc(m.sent)}${m.dateonly ? ' (time not recorded)' : ''}</span><span class="who">${who}: ${esc(m.who || m.email || '')}</span>${b.join('')}</div>`
     + (m.subj ? `<div class="ev-subj">${esc(m.subj)}</div>` : '') + `<div class="ev-text">${esc(m.text)}</div>` + (m.evidence ? `<div class="ev-ev">${esc(m.evidence)}</div>` : '') + '</div>';
 }

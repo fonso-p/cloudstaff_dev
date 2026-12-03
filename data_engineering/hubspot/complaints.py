@@ -20,6 +20,7 @@ import re
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -55,7 +56,8 @@ email message written by someone at a CLIENT company to Cloudstaff (account mana
 You decide whether that message is a complaint by the client about Cloudstaff or the staff Cloudstaff
 provides, and if so what it is about.
 
-Each input line is JSON with: id, client (client company name), date, subject, prev_message (the message
+Each input line is JSON with: id, client (client company name), writer ("client", or "Cloudstaff staff" =
+an offshore staff member writing from the address the client gave them), date, subject, prev_message (the message
 this one most likely answers, may be empty, for context only), message (the client's own words; quoted
 history and signatures were removed, but some may remain).
 
@@ -71,8 +73,11 @@ history and signatures were removed, but some may remain).
 5. Unhappiness with the client's own customers, vendors or a candidate's interview performance (where
    Cloudstaff did nothing wrong) is NOT a complaint (not_reason = complaint_about_third_party or
    recruitment_neutral). Complaining that candidates presented are poor or slow IS a complaint (recruitment).
-6. If the text reads as written by Cloudstaff staff (e.g. signed by a Cloudstaff person, "our team will
-   ..." from Cloudstaff's side), set is_complaint=false, not_reason=cloudstaff_voice.
+6. If writer is "client" but the text reads as written by Cloudstaff (e.g. signed by a Cloudstaff person,
+   "our team will ..." from Cloudstaff's side), set is_complaint=false, not_reason=cloudstaff_voice.
+   If writer is "Cloudstaff staff", judge it like a client message: a concern the staff member raises
+   (about their own equipment, pay, treatment, or on the client's behalf about another staff member or
+   Cloudstaff's service) counts as a complaint; it is reported separately as raised by staff.
 7. evidence: copy the most telling sentence EXACTLY as it appears in `message` (max 200 characters,
    a contiguous substring, no edits). Required when is_complaint is true; otherwise may be "".
 
@@ -103,6 +108,7 @@ def candidates(signals: Path) -> pd.DataFrame:
     ms["prev_own"] = ms.groupby("thread_id").own.shift(1)
     c = ms[ms.complaint_kw].copy()
     c = c.reset_index(drop=True)
+    c["raised_by"] = np.where(c.party.eq("cs_staff"), "staff", "client")
     c["id"] = [f"C{i:05d}" for i in range(len(c))]
     c["client"] = c.thread_client.map(names).fillna(c.thread_client).fillna("")
     for col in ("own", "prev_own", "subject"):
@@ -117,14 +123,15 @@ def prep(args) -> None:
     (w / "out").mkdir(exist_ok=True)
     (w / "brief.md").write_text(BRIEF, encoding="utf-8")
     c[["id", "mkey", "thread_id", "row", "thread_client", "client", "sent", "subject", "from_email", "own",
-       "prev_own", "complaint_hit"]].to_parquet(w / "candidates.parquet")
+       "prev_own", "complaint_hit", "raised_by"]].to_parquet(w / "candidates.parquet")
     n = args.batches
     for b in range(n):
         part = c.iloc[b::n]
         with open(w / "batches" / f"b{b:02d}.jsonl", "w", encoding="utf-8") as f:
             for r in part.itertuples():
                 f.write(json.dumps({
-                    "id": r.id, "client": r.client, "date": str(r.sent)[:10], "subject": (r.subject or "")[:200],
+                    "id": r.id, "client": r.client, "writer": "Cloudstaff staff" if r.raised_by == "staff" else "client",
+                    "date": str(r.sent)[:10], "subject": (r.subject or "")[:200],
                     "prev_message": (r.prev_own or "")[:600], "message": (r.own or "")[:2500],
                 }, ensure_ascii=False) + "\n")
     print(f"{len(c):,} candidates in {n} batches -> {w}")
@@ -195,6 +202,13 @@ def merge(args) -> None:
     (w / "missing_ids.json").write_text(json.dumps({"missing": missing, "invalid": bad}, indent=1), encoding="utf-8")
     res = pd.DataFrame(got.values()).set_index("id")
     out = cand.join(res, how="left")
+    if args.signals:   # (re)attach who wrote each message from the current signals (older runs lack it)
+        party = pd.read_parquet(args.signals / "message_signals.parquet", columns=["mkey", "party"]) \
+            .drop_duplicates("mkey").set_index("mkey").party
+        out["raised_by"] = np.where(out.mkey.map(party).eq("cs_staff"), "staff", "client")
+    if "raised_by" in out:
+        print("confirmed complaints by writer:",
+              out[out.is_complaint == True].raised_by.value_counts().to_dict())  # noqa: E712
     out.reset_index().to_parquet(w / "complaints.parquet")
     r = out[out.is_complaint.notna()]
     print(f"complaints: {int(r.is_complaint.sum()):,} of {len(r):,} candidates "

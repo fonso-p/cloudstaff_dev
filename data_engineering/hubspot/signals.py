@@ -14,6 +14,11 @@ Writes to --out-dir:
 Time zones: a quoted header time is in the zone of whoever's mail client quoted it (the author of
 the message above it in the same logged email). Cloudstaff senders are taken as Asia/Manila; clients
 use the MyStaff timezone (US clients by office state). Pairs whose quoter zone is unknown are skipped.
+
+Offshore staff often write from the address the client gave them. Those senders (StaffCentral
+`Customer Issued Email`, checked as in scrub.py, or a roster handle in the display name) get party
+"cs_staff": they are not the client, so they are left out of reply pairs (on both sides) and the complaint
+net, and their quoted times are read as Manila time. --no-roster restores the old behaviour.
 """
 
 from __future__ import annotations
@@ -126,6 +131,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--threads", type=Path, required=True)
     ap.add_argument("--out-dir", type=Path, required=True)
+    ap.add_argument("--no-roster", action="store_true", help="do not mark staff writing from client addresses")
     args = ap.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -165,13 +171,29 @@ def main() -> None:
     # newest messages with no header: an external reply in a client thread counts as the client
     guess = msgs.party.eq("unknown") & msgs.side.eq("external?") & msgs.thread_client.notna()
     msgs.loc[guess, "party"] = "client?"
+    # offshore staff writing from a client-issued address
+    if not args.no_roster:
+        from scrub import client_issued_staff, load_roster, HANDLE
+        staff, _ = client_issued_staff(load_roster(cache=args.threads.parent / "staff_roster.parquet"))
+        emails = set(staff.customer_email)
+        # only handles shaped like Cloudstaff usernames (nickname + surname initials: AnnaF, JazzyB), so a
+        # client called "(Bob)" in a display name is not taken for staff
+        u = staff.username.dropna()
+        handles = set(u[u.str.fullmatch(r"[A-Z]?[a-z]{2,}[A-Z]{1,2}")].str.lower())
+        handle = msgs.from_name.fillna("").str.extract(HANDLE.pattern, expand=False).str.lower()
+        is_staff = msgs.party.isin(["client", "client?", "other_external", "freemail", "unknown"]) & (
+            msgs.from_email.fillna("").str.lower().isin(emails) | handle.isin(handles))
+        msgs.loc[is_staff, "party"] = "cs_staff"
+        print(f"cs_staff: {int(is_staff.sum()):,} messages from {msgs.from_email[is_staff].str.lower().nunique():,} addresses")
 
     # ---- apologies and complaint candidates (own words only)
     msgs["own"] = msgs.text.map(own_text)
     cs = msgs.party.eq("cloudstaff") & ~msgs.template
     msgs["apology"] = None
     msgs.loc[cs, "apology"] = msgs.loc[cs, "own"].map(apology_type)
-    cl = msgs.party.isin(["client", "client?"]) & ~msgs.template
+    # client messages, plus staff writing from client addresses: their concerns are kept and told apart
+    # downstream by party (complaints.py raised_by)
+    cl = msgs.party.isin(["client", "client?", "cs_staff"]) & ~msgs.template
     msgs["complaint_kw"] = False
     msgs.loc[cl, "complaint_kw"] = msgs.loc[cl, "own"].str.contains(COMPLAINT_NET)
     msgs["complaint_hit"] = None
@@ -186,7 +208,7 @@ def main() -> None:
     cp["client"] = cp.mkey.map(client_by_key)
     prev = cp.groupby("row").shift(1)  # the message above = whoever quoted this one
     cp["quoter_party"] = prev.party
-    cp["quoter_tz"] = np.where(prev.party.eq("cloudstaff"), CS_TZ,
+    cp["quoter_tz"] = np.where(prev.party.isin(["cloudstaff", "cs_staff"]), CS_TZ,
                                np.where(prev.party.isin(["client", "client?"]), cp.client.map(tz_by_client), None))
     has_header = cp.pos.gt(0)
     cp["sent_utc"] = pd.NaT
@@ -216,6 +238,7 @@ def main() -> None:
         "messages": g.size(),
         "client_msgs": g.party.agg(lambda s: s.isin(["client", "client?"]).sum()),
         "cs_msgs": g.party.agg(lambda s: s.eq("cloudstaff").sum()),
+        "staff_msgs": g.party.agg(lambda s: s.eq("cs_staff").sum()),
         "first": g.sent.min(), "last": g.sent.max(),
         "owner": g.Username.agg(lambda s: s.dropna().mode().iat[0] if s.notna().any() else None),
         "apologies": g.apology.agg(lambda s: s.notna().sum()),

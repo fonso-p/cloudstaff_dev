@@ -1,0 +1,97 @@
+# Full thread-labelling run: runbook and status
+
+This is for whoever continues the full run, whether a new Claude session or the user. Read `HANDOFF.md` first for the background.
+
+## What the run is
+
+- **Threads:** 19,907 in total.
+  - 17,710 worthwhile threads from `catalog.py`
+  - 2,197 client threads with no Cloudstaff reply in the thread, from `followup.py`. These carry a `note` saying what happened outside the thread: an email to the same contact, a call or meeting, or nothing within 7 days.
+- **Labeller:** in-session Sonnet agents.
+- **Brief:** v2.1 (`thread_sample.py` `BRIEF_V2`).
+- **Text:** scrubbed by `scrub.py` before any agent reads it.
+- **Batches:** 443 batches of 45 threads, shuffled, so any first N batches are a random sample.
+
+**Brief v2.1** (decided 2026-12-03) adds the following to v2:
+- **Digest changes:**
+  - Long threads show the first 2 messages and the last ones, so the outcome is visible.
+  - Date-only times show as "(time unknown)".
+  - A client-address sender with a Cloudstaff-style display name but no roster match shows as "Cloudstaff staff?".
+  - An exact repeat of a message (same sender, same words) is shown once.
+- **New fields:**
+  - `staff_involved`: placeholders the model returns. `merge` turns them back into real email addresses and StaffCentral CSIDs, locally.
+  - `reduce_reason`
+  - a `competitor_or_insourcing` signal
+- **Not added:** no headcount numbers. Add and reduce staff stay yes/no indicators.
+
+The v2.0 pilot (900 threads) is kept in `work/full_run_pilot_v20/` for comparison. It is not part of this run.
+
+Folder: OneDrive `Data Engineering/Hubspot email analysis/work/full_run/`
+
+| Path | What |
+|---|---|
+| `batches/bNNN.jsonl` | unscrubbed digests. Local only, never given to an agent |
+| `scrubbed/bNNN.jsonl` | what agents read |
+| `out/bNNN.jsonl` | agent labels |
+| `brief.md` | the brief agents read |
+| `sample.parquet` | thread list, with `run_group` = worthwhile / unanswered |
+| `index.parquet` | each digest message → `mkey` + xlsx row, so you can go back to the original email |
+| `scrubbed/people.parquet` | placeholder → real address / CSID. Local only |
+
+Inputs come from `work/pipeline/` (steps 1–6 rebuilt 2026-12-03), plus `catalog/unanswered.parquet` from `followup.py`.
+
+## Running a wave (10 batches)
+
+Run from the repo root with `.venv/Scripts/python.exe`. Set `PYTHONIOENCODING=utf-8`.
+
+1. `python data_engineering/hubspot/full_run.py status` shows done / invalid / scrubbed / waiting.
+2. `python data_engineering/hubspot/full_run.py wave --n 10` does three things:
+   - scrubs the next 10 unlabelled batches, with the leak check
+   - deletes invalid outputs so those batches get relabelled
+   - prints the batch ids
+
+   Check the leak line: emails, urls and phones must all be 0.
+3. Launch one agent per batch, all in one message so they run in parallel:
+   - `model: sonnet`, `subagent_type: general-purpose`
+   - prompt from `python data_engineering/hubspot/full_run.py prompt --batch bNNN`
+4. When they finish, run `full_run.py repair` and then `full_run.py status`. `repair` snaps near-miss subtopics to the valid list and logs each change to `repairs.log`.
+   - An agent stopped by the spend limit often still wrote a complete file. `status` checks thread count, order and schema, so trust it.
+   - Anything `invalid` or still `scrubbed` goes into the next wave.
+5. After each few waves, run `python data_engineering/hubspot/thread_sample.py merge --out <full_run>`. It writes `labels.parquet`, with churn risk and the staff emails / CSIDs worked out.
+
+## Limits and cost
+
+- About 140k tokens per batch, so ~60M for 443 batches.
+- The user's 5-hour individual spend limit was reached after about 24 Sonnet agents (2026-12-03). Plan about 2 waves per limit window.
+- When an agent fails with "spend limit", stop and wait for the reset. Don't launch new ones until then.
+- The user chose waves of 10 (2026-12-03).
+
+## When the user confirms unmatched domains
+
+1. The user fills `confirm_shortcode` (a shortcode, or NOT_CLIENT) in the `unmatched_domains` sheet of `Hubspot email analysis/Hubspot gaps readout.xlsx`. `clients.py` reads it automatically.
+2. Re-run `signals.py`, then `timeline.py build`, then `catalog.py`, then `followup.py`, all into `work/pipeline`.
+3. Run `thread_sample.py prep --work work/pipeline --out work/full_run --all --append`. This adds only the new threads, as new batches after the last one. Then carry on with waves.
+4. Run `gaps.py --work work/pipeline --run work/full_run` to refresh the readout. The shortcodes the user typed are kept.
+
+## Status log
+
+Add one line per wave.
+
+| Date | Batches | Result | Notes |
+|---|---|---|---|
+| 2026-12-03 | wave 1: b000–b009 | 450/450 valid after `repair` (1 near-miss subtopic); evidence 100% verbatim | ~128–155k tokens per batch. staff_involved on 22% of threads, nearly all resolve to an email |
+| 2026-12-03 | wave 2: b010–b019 | 450/450 valid, no repairs; evidence 100% verbatim | 128–151k tokens per batch. Agents keep flagging staff written as "client" (roster misses) |
+| 2026-12-03 | wave 3: b020–b029 | 450/450 valid, no repairs | no spend limit hit after ~31 agents this window |
+| 2026-12-03 | wave 4: b030–b039 | launched | leak check clean |
+
+## After the run
+
+- `merge` → `labels.parquet`.
+- Roll up to client × month: signals, sentiment, add/reduce indicators, reduce reasons, competitor mentions, complaints (`raised_by` client vs staff), reply times, follow-up on unanswered threads. Join on `thread_id` → catalog (client, first/last date).
+- Join `staff_involved_csid` to StaffCentral / PB4108 / staff NPS.
+- Compare `reduce_reason` with the reasons recorded in the disengagement tickets (PB4108), which is the system of record.
+- Human validation:
+  - `python data_engineering/hubspot/validate.py sample --run work/full_run` writes `Thread labels - validation sample.xlsx` (blind, 120 threads).
+  - The user fills it.
+  - `validate.py score` gives the accuracy figures.
+- Add the outputs to `export.py` and the explorer.
