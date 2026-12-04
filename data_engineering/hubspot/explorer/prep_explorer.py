@@ -1,6 +1,12 @@
 """Build the JSON for the Client Thread Explorer (explorer_template.html).
 
-    python prep_explorer.py --work <scratch dir with signals/ timeline/ catalog/ cmp/ other/> --out explorer.json
+    python prep_explorer.py --work <pipeline dir with signals/ timeline/ catalog/ threads/> --out explorer.json
+                            [--cmp <dir with complaints.parquet>] [--scrub]
+
+--scrub writes the SCRUBBED view: every message text, subject, sender, quote, call/meeting note and
+Cloudstaff person name goes through scrub.py (the same rules and placeholders as the LLM labelling run),
+client names are dropped (the page shows the shortcode), and a leak check must find no email, link or phone
+left. Placeholders map back to people only through the local people mapping, which is never embedded.
 
 What goes in (kept small enough to embed in one HTML file):
   complaints   every confirmed client complaint with the response measures:
@@ -93,10 +99,96 @@ def columns(df: pd.DataFrame) -> dict:
     return {c: [clean(v) for v in df[c].tolist()] for c in df.columns}
 
 
+def scrub_view(out: dict, W: Path) -> dict:
+    """Replace personal data in the explorer payload with scrub.py placeholders (in place) and leak-check it."""
+    from scrub import EMAIL, PHONE, TEL_LINK, URL, _phone_ok, build_scrubber
+    sc = build_scrubber(W / "threads", W / "signals")
+    cat = pd.read_parquet(W / "catalog" / "thread_catalog.parquet", columns=["thread_id", "client"])
+    th_client = dict(zip(cat.thread_id, cat.client))
+    users: dict = {}
+
+    # last pass: exact MyStaff client / trading names (scrub.py matches normalised name keys, which misses
+    # some written forms such as "K8 Solutions" after a sender's name); the page shows clients by shortcode
+    cl_all = load_clients()
+    cnames = sorted({n.strip() for n in pd.concat([cl_all.client_name, cl_all.trading_name]).dropna()
+                     if len(n.strip()) >= 6 and "cloudstaff" not in n.lower()}, key=len, reverse=True)
+    CO = re.compile(r"(?<![\w<])(" + "|".join(map(re.escape, cnames)) + r")(?![\w>])", re.I) if cnames else None
+
+    def s(t, th=None, client=None):
+        if not isinstance(t, str) or not t:
+            return t
+        t = sc.scrub_text(t, th, client)
+        return CO.sub("<COMPANY>", t) if CO else t
+
+    def user(u):
+        """HubSpot owner username / Cloudstaff address -> the person's placeholder, else a stable CS_USER tag."""
+        if not isinstance(u, str) or not u:
+            return u
+        key = u.lower() if "@" in u else f"{u.lower()}@cloudstaff.com"
+        if key in sc.person_id:
+            return sc.person_id[key]
+        return users.setdefault(u.lower(), f"<CS_USER_{len(users) + 1}>")
+
+    M = out["messages"]
+    for i, th in enumerate(M["th"]):
+        c = th_client.get(th)
+        for k in ("who", "email", "subj", "text", "evidence"):
+            M[k][i] = s(M[k][i], th, c)
+    for r in out["complaints"]:
+        r["evidence"], r["subj"] = s(r["evidence"], r["th"], r["client"]), s(r["subj"], r["th"], r["client"])
+        r["replier"], r["client_name"] = user(r["replier"]), None
+    T = out["threads"]
+    T["subject"] = [s(x, th, c) for x, th, c in zip(T["subject"], T["th"], T["client"])]
+    T["owner"] = [user(x) for x in T["owner"]]
+    for a in out["acts"]:
+        a["owner"], a["title"], a["detail"] = user(a["owner"]), s(a["title"], None, a["client"]), s(a["detail"], None, a["client"])
+    out["replies"]["repliers"] = [user(x) for x in out["replies"]["repliers"]]
+    for c in out["clients"]:
+        c["name"], c["am"] = None, s(c["am"])
+
+    # leak check over every string in the payload: no email, link or phone may survive
+    texts, where = [], []
+    def walk(v, path):
+        if isinstance(v, str):
+            texts.append(v)
+            where.append(path)
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, f"{path}.{k}")
+        elif isinstance(v, list):
+            for x in v:
+                walk(x, path)
+    walk({k: v for k, v in out.items() if k not in ("meta", "qa")}, "")
+    # client keys are MyStaff shortcodes; some are 11-digit numbers (ABN-like) that look like phones
+    keep = [not w.endswith(".client") for w in where]
+    texts = [t for t, k in zip(texts, keep) if k]
+    where = [w for w, k in zip(where, keep) if k]
+    hits = [(w, m.group(0)) for t, w in zip(texts, where) for m in PHONE.finditer(t) if _phone_ok(m)]
+    for w, h in hits[:15]:
+        print(f"  phone-like left in {w}: {h!r}")
+    left = {"emails": sum(len(EMAIL.findall(t)) for t in texts), "urls": sum(len(URL.findall(t)) for t in texts),
+            "phones": sum(sum(1 for m in PHONE.finditer(t) if _phone_ok(m)) + len(TEL_LINK.findall(t)) for t in texts)}
+    blob = "\n".join(texts)
+    found = [n for n in cnames if re.search(r"(?<![\w<])" + re.escape(n) + r"(?![\w>])", blob, re.I)]
+    for n in found[:10]:
+        f = next((w for t, w in zip(texts, where) if re.search(r"(?<![\w<])" + re.escape(n) + r"(?![\w>])", t, re.I)), "?")
+        print(f"  client name left: {n!r} in {f}")
+    left["client_names"] = len(found)
+    print(f"scrubbed view: {len(texts):,} strings; left after scrubbing: {left}; scrubber stats {dict(sc.stats)}")
+    if any(left.values()):
+        sys.exit("leak check failed: personal data left in the scrubbed view; not writing it")
+    out["qa"].append({"step": "Scrubbed view: emails / links / phones left after scrubbing", "rows": 0})
+    out["meta"].update(scrubbed=True, title="Client Thread Explorer (scrubbed)",
+                       subtitle="Scrubbed view: people, addresses and phone numbers replaced by placeholders; clients shown by shortcode")
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--cmp", type=Path, help="folder with complaints.parquet (default <work>/cmp)")
+    ap.add_argument("--scrub", action="store_true", help="write the scrubbed view")
     args = ap.parse_args()
     W = args.work
 
@@ -104,7 +196,9 @@ def main() -> None:
     tzs = client_tz(clients)
     cl = clients.drop_duplicates("shortcode").set_index("shortcode")
     ms = pd.read_parquet(W / "signals" / "message_signals.parquet")
-    cp = pd.read_parquet(W / "cmp" / "complaints.parquet")
+    cp = pd.read_parquet((args.cmp or W / "cmp") / "complaints.parquet")
+    if "raised_by" not in cp:
+        cp["raised_by"] = "client"
     resp = pd.read_parquet(W / "signals" / "responses.parquet")
     cat = pd.read_parquet(W / "catalog" / "thread_catalog.parquet")
     tl = pd.read_parquet(W / "timeline" / "client_timeline.parquet")
@@ -114,8 +208,9 @@ def main() -> None:
     y["sent"] = pd.to_datetime(y.sent)
     comp_threads = set(y.thread_id)
     comp_clients = set(y.thread_client.dropna())
-    qa += [{"step": "Keyword complaint candidates (client messages)", "rows": len(cp)},
+    qa += [{"step": "Keyword complaint candidates (client and staff messages)", "rows": len(cp)},
            {"step": "Confirmed complaints (LLM)", "rows": len(y)},
+           {"step": "  of which raised by Cloudstaff staff writing from a client address", "rows": int((y.raised_by == "staff").sum())},
            {"step": "Threads with a confirmed complaint", "rows": len(comp_threads)},
            {"step": "Clients with a confirmed complaint", "rows": len(comp_clients)}]
 
@@ -167,6 +262,7 @@ def main() -> None:
         rec = {"id": r.id, "th": r.thread_id, "client": r.thread_client, "sent": r.sent, "target": r.target,
                "target2": r.target_2, "severity": r.severity, "churn": bool(r.churn_threat),
                "diseng": bool(r.disengagement_notice), "evidence": r.evidence, "subj": r.subject,
+               "raised_by": r.raised_by,
                "email_h": None, "email_exact": False, "reply_apology": None, "replier": None,
                "call_days": None, "meet_days": None, "first": "none"}
         if r.mkey in exact.index:
@@ -275,6 +371,9 @@ def main() -> None:
            "acts": records(acts), "replies": replies, "clients": records(pd.DataFrame(crow)),
            # the template's generic helpers expect D.rows; the explorer uses the named arrays above
            "rows": []}
+    meta["scrubbed"] = False
+    if args.scrub:
+        out = scrub_view(out, W)
     args.out.write_text(json.dumps(out, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB): complaints {len(comps):,}, threads {len(threads):,}, "
           f"messages {len(msgs):,}, acts {len(acts):,}, replies {len(rr):,}, clients {len(crow):,}")

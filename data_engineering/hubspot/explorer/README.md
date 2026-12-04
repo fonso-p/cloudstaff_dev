@@ -40,6 +40,22 @@ Run these from the repo root with `.venv/Scripts/python.exe`. `<work>` is a scra
 4. `.claude/skills/cs-dashboard/scripts/check_page.py <built.html>` must print `errors: []` for every page.
 5. `data_engineering/hubspot/explorer/verify_explorer.py <work>/explorer.json` prints the Overview numbers. Check that they match the page.
 
+## Scrubbed view
+
+**Not part of the routine refresh (decision 2026-12-04).** Build only the normal page. The option stays in place for a one-off request.
+
+`prep_explorer.py --scrub` builds a second page, `{date}_Client_Thread_Explorer_scrubbed.html`, for wider sharing.
+- **What it replaces:**
+  - Message text, subjects, senders, quotes, and call and meeting notes go through `scrub.py`, with the same rules and placeholders as the LLM labelling run (`<CS_PERSON_n>`, `<CS_STAFF_n>`, `<CLIENT_PERSON_n>`, `<COMPANY>`).
+  - Cloudstaff owners and repliers become placeholders.
+  - Client names are dropped, so the page shows the MyStaff shortcode.
+  - A last pass replaces any exact MyStaff client or trading name left in the text.
+- **Leak check:** the build stops if any email, link, phone or client name is left.
+- **Left in by decision (2026-12-03):** first names.
+- **Mapping:** placeholders map back to people only through the local `people.parquet`, which is never embedded in the page.
+
+Current build (2026-12-04), using `--work <OneDrive>/work/pipeline --cmp <OneDrive>/work/complaints_llm`: 2,069 complaints (153 raised by staff), 18,019 threads, 23,070 messages with text. The Complaints page can filter by who raised a complaint.
+
 ## Settings
 
 The settings are at the top of `prep_explorer.py`:

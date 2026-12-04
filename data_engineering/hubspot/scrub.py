@@ -411,6 +411,27 @@ def leak_report(texts: list[str], scrubber: Scrubber, sample_out: Path | None = 
         pd.DataFrame(persons.most_common(), columns=["text", "mentions"]).to_csv(sample_out, index=False)
 
 
+def build_scrubber(threads: Path, signals: Path, ner: bool = True, roster: bool = True,
+                   msgs: pd.DataFrame | None = None) -> Scrubber:
+    """The scrubber with the same setup everywhere (labelling run, explorer): header people, MyStaff
+    clients, StaffCentral roster, and the corpus's common words (never treated as a name on their own)."""
+    if msgs is None:
+        msgs = pd.read_parquet(threads / "messages.parquet", columns=["thread_id", "from_email", "from_name", "to", "cc"])
+    own = pd.read_parquet(signals / "message_signals.parquet", columns=["own"]).own.dropna()
+    own = own.sample(min(len(own), 60000), random_state=1)
+    # a word is "common" (not a name on its own) when it is used in lower case at least as often as
+    # capitalised; addresses and links are removed first so "john@..." does not count as lower case
+    lower, cap = Counter(), Counter()
+    for t in own:
+        t = EMAIL.sub(" ", URL.sub(" ", t))
+        lower.update(re.findall(r"(?<![A-Za-z])[a-z]{3,}(?![A-Za-z])", t))
+        cap.update(w.lower() for w in re.findall(r"(?<![A-Za-z])[A-Z][a-z]{2,}(?![A-Za-z])", t))
+    # lower case in at least 1 of 5 uses: names almost never appear in lower case, ordinary words often do
+    common = {w for w, n in lower.items() if n >= 25 and n >= 0.2 * cap[w]}
+    ros = load_roster(cache=threads.parent / "staff_roster.parquet") if roster else None
+    return Scrubber(msgs, load_clients(), common_words=common, ner=ner, roster=ros)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--threads", type=Path, required=True, help="threads.py output dir (messages.parquet)")
@@ -423,19 +444,7 @@ def main() -> None:
     args = ap.parse_args()
     msgs = pd.read_parquet(args.threads / "messages.parquet", columns=["thread_id", "from_email", "from_name", "to", "cc"])
     th_client = pd.read_parquet(args.signals / "thread_summary.parquet", columns=["thread_id", "client"]).set_index("thread_id").client
-    own = pd.read_parquet(args.signals / "message_signals.parquet", columns=["own"]).own.dropna()
-    own = own.sample(min(len(own), 60000), random_state=1)
-    # a word is "common" (not a name on its own) when it is used in lower case at least as often as
-    # capitalised; addresses and links are removed first so "john@..." does not count as lower case
-    lower, cap = Counter(), Counter()
-    for t in own:
-        t = EMAIL.sub(" ", URL.sub(" ", t))
-        lower.update(re.findall(r"(?<![A-Za-z])[a-z]{3,}(?![A-Za-z])", t))
-        cap.update(w.lower() for w in re.findall(r"(?<![A-Za-z])[A-Z][a-z]{2,}(?![A-Za-z])", t))
-    # lower case in at least 1 of 5 uses: names almost never appear in lower case, ordinary words often do
-    common = {w for w, n in lower.items() if n >= 25 and n >= 0.2 * cap[w]}
-    roster = load_roster(cache=args.threads.parent / "staff_roster.parquet") if not args.no_roster else None
-    sc = Scrubber(msgs, load_clients(), common_words=common, ner=not args.no_ner, roster=roster)
+    sc = build_scrubber(args.threads, args.signals, ner=not args.no_ner, roster=not args.no_roster, msgs=msgs)
     args.out.mkdir(parents=True, exist_ok=True)
     before, after = [], []
     for p in sorted(args.batches.glob("*.jsonl")):

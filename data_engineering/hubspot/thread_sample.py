@@ -227,6 +227,31 @@ def churn_risk(signals: list, sentiment: str, subtopic: str | None = None, stage
     return "none"
 
 
+# Original-text variant (user decision 2026-12-04): from wave 13 (b120) on, agents read the unscrubbed digest,
+# with each sender's email in "from". staff_involved then holds emails (or full names) instead of placeholders.
+_PH_OLD = """Names, emails and
+companies are replaced by placeholders such as <CS_PERSON_3>, <CS_STAFF_4>, <CLIENT_PERSON_7>,
+<CLIENT_COMPANY>, <PERSON>; read them as people/companies."""
+_PH_NEW = """`from` shows the
+sender's display name and, when logged, their email address in <...>."""
+_SI_OLD = """- "staff_involved": list of the placeholders (<CS_STAFF_n> or <CS_PERSON_n>, exactly as written) of the
+  OFFSHORE staff members this thread is about: being hired, replaced, ended, praised, complained about, on
+  leave, getting a pay rise, etc. Not the account managers, recruiters or billing people who are just
+  writing. [] if none, or if they appear only as a generic <PERSON>"""
+_SI_NEW = """- "staff_involved": list of the OFFSHORE staff members this thread is about: being hired, replaced, ended,
+  praised, complained about, on leave, getting a pay rise, etc. Not the account managers, recruiters or
+  billing people who are just writing. For each one give their email address exactly as shown in a `from`
+  line if they sent a message in the thread, otherwise their full name as written (first and last name when
+  the thread gives both). [] if none, or if only a role is mentioned ("the new hire")"""
+assert _PH_OLD in BRIEF_V2 and _SI_OLD in BRIEF_V2
+BRIEF_V2_ORIGINAL = BRIEF_V2.replace(_PH_OLD, _PH_NEW).replace(_SI_OLD, _SI_NEW)
+
+
+def _staff_ok(x) -> bool:
+    """A staff_involved entry: a placeholder (scrubbed waves) or an email / full name (original-text waves)."""
+    return isinstance(x, str) and (bool(PLACEHOLDER.fullmatch(x)) or (0 < len(x.strip()) <= 80 and not x.startswith("<")))
+
+
 def validate(d: dict) -> list[str]:
     """Schema errors of one label record; v1 or v2 by its keys."""
     v2 = "subtopic" in d
@@ -235,7 +260,7 @@ def validate(d: dict) -> list[str]:
     errs = []
     if v21:
         si = d.get("staff_involved")
-        if not isinstance(si, list) or any(not isinstance(x, str) or not PLACEHOLDER.fullmatch(x) for x in si):
+        if not isinstance(si, list) or not all(_staff_ok(x) for x in si):
             errs.append("staff_involved")
         rr = d.get("reduce_reason")
         if ("reduce_staff" in (d.get("signals") or [])) != (rr is not None) or (rr is not None and rr not in REDUCE_REASONS):
@@ -479,14 +504,56 @@ def merge(args) -> None:
     j["churn_risk"] = [churn_risk(a, b, c, d) for a, b, c, d in
                        zip(j.signals, j.client_sentiment, j.get("subtopic", pd.Series(None, index=j.index)), j.stage)]
     people = out / "scrubbed" / "people.parquet"
-    if "staff_involved" in j and people.exists():
-        # placeholders back to real addresses and StaffCentral CSIDs (local only; the model never saw them)
-        pp = pd.read_parquet(people).groupby("placeholder").key.agg(list)
-        def resolve(phs, want):
-            keys = [k for ph in (phs if isinstance(phs, (list, np.ndarray)) else []) for k in pp.get(ph, [])]
+    if "staff_involved" in j:
+        # scrubbed waves: placeholders back to real addresses and CSIDs via people.parquet (local only).
+        # original-text waves: emails as given; emails and full names matched to StaffCentral for the CSID
+        pp = pd.read_parquet(people).groupby("placeholder").key.agg(list) if people.exists() else pd.Series(dtype=object)
+        from scrub import load_roster
+        ros = load_roster(cache=out.parent / "pipeline" / "staff_roster.parquet")
+        by_mail = {}
+        for c in ("company_email", "customer_email"):
+            for e, i in zip(ros[c].str.lower(), ros.csid):
+                if isinstance(e, str):
+                    by_mail.setdefault(e, set()).add(i)
+        full = (ros["first"].fillna("") + " " + ros["last"].fillna("")).str.lower().str.split().str.join(" ")
+        by_name = full.to_frame("n").assign(csid=ros.csid).groupby("n").csid.agg(set).to_dict()
+
+        # per-client name index: a first name, nickname or username ("Gelo", "GeloP") is only resolved when it is
+        # unique among the staff StaffCentral lists for the thread's client
+        def toks(r):
+            t = {str(r.username).lower()} if isinstance(r.username, str) else set()
+            for c in ("first", "last"):
+                if isinstance(getattr(r, c), str):
+                    t |= set(getattr(r, c).lower().split())
+            if isinstance(r.first, str) and isinstance(r.last, str):
+                t.add(" ".join(f"{r.first} {r.last}".lower().split()))
+            return t
+        per_client: dict[str, dict[str, set]] = {}
+        for r in ros.dropna(subset=["client"]).itertuples():
+            for sc in re.split(r"[,;/\s]+", str(r.client)):
+                for t in toks(r):
+                    per_client.setdefault(sc.upper(), {}).setdefault(t, set()).add(r.csid)
+
+        def keys_of(x, client):
+            if PLACEHOLDER.fullmatch(x):
+                return pp.get(x, [])
+            x = " ".join(x.strip().lower().split())
+            if "@" in x:
+                return [x] + [f"csid:{i}" for i in by_mail.get(x, ())] if len(by_mail.get(x, ())) <= 1 else [x]
+            hit = by_name.get(x, set())
+            if len(hit) != 1:
+                idx = per_client.get(str(client).upper(), {})
+                hit = idx.get(x, set())
+                if not hit and " " in x:      # "Ana Grace": every word must belong to the same person
+                    hit = set.intersection(*(idx.get(w, set()) for w in x.split()))
+            return [f"csid:{next(iter(hit))}"] if len(hit) == 1 else []     # only a unique match
+
+        def resolve(phs, want, client=None):
+            keys = [k for ph in (phs if isinstance(phs, (list, np.ndarray)) else []) for k in keys_of(str(ph), client)]
+            keys = list(dict.fromkeys(keys))
             return [k[5:] for k in keys if k.startswith("csid:")] if want == "csid" else [k for k in keys if "@" in k]
-        j["staff_involved_emails"] = j.staff_involved.map(lambda x: resolve(x, "email"))
-        j["staff_involved_csid"] = j.staff_involved.map(lambda x: resolve(x, "csid"))
+        j["staff_involved_emails"] = [resolve(x, "email", c) for x, c in zip(j.staff_involved, j.client)]
+        j["staff_involved_csid"] = [resolve(x, "csid", c) for x, c in zip(j.staff_involved, j.client)]
         n = j.staff_involved.map(lambda x: len(x) if isinstance(x, (list, np.ndarray)) else 0)
         print(f"staff_involved: {(n > 0).mean():.0%} of threads name a staff member; "
               f"{(j.staff_involved_emails.map(len) > 0).sum()} resolve to an email, {(j.staff_involved_csid.map(len) > 0).sum()} to a CSID")

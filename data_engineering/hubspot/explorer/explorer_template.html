@@ -234,7 +234,7 @@ details.chart-data .tbl-wrap{max-height:280px;margin-top:8px}
     <section class="page" id="p-complaints">
       <div class="card"><div class="card-head"><h3>Complaints and how they were answered</h3><span id="compSub"></span></div><div class="card-body">
         <div class="tools"><input id="compSearch" placeholder="Search client, evidence, subject">
-          <select id="compResp"><option value="all">Any response</option><option value="none">No email reply found</option><option value="slow">Email reply after 24 h</option><option value="nocall">No call or meeting within 30 days</option><option value="apol">Reply apologised</option></select>
+          <select id="compResp"><option value="all">Any response</option><option value="none">No email reply found</option><option value="slow">Email reply after 24 h</option><option value="nocall">No call or meeting within 30 days</option><option value="apol">Reply apologised</option><option value="byclient">Raised by the client</option><option value="bystaff">Raised by Cloudstaff staff</option></select>
           <span class="note" style="margin:0">Click a row to open the thread. Click a header to sort.</span></div>
         <div class="tbl-wrap" id="tComp"></div></div></div>
     </section>
@@ -392,6 +392,7 @@ const BUCKETS = [['Under 1 h', 0, 1], ['1–4 h', 1, 4], ['4–24 h', 4, 24], ['
 // ---- header
 document.title = M.title;
 $('brandSub').textContent = M.subtitle; $('crumbRoot').textContent = M.title; $('sourceTxt').textContent = M.source;
+if (M.scrubbed) document.body.insertAdjacentHTML('afterbegin', '<div style="background:#FFF2CC;color:#5c4a00;padding:6px 16px;font-size:13px;text-align:center;border-bottom:1px solid #e6d48a"><b>Scrubbed view.</b> People, email addresses and phone numbers are replaced by placeholders such as &lt;CS_PERSON_12&gt; and &lt;CLIENT_PERSON_7&gt;; clients are shown by shortcode.</div>');
 $('extractTxt').textContent = new Date(M.extract).toLocaleDateString('en-AU', {day: 'numeric', month: 'short', year: 'numeric'});
 $('builtTxt').textContent = M.generated.slice(0, 10);
 $('dateChip').textContent = 'Data to ' + $('extractTxt').textContent;
@@ -476,6 +477,7 @@ function rOverview(f) {
 const COMP_COLS = [
   {k: 'sent', label: 'Sent', f: v => esc(String(v).slice(0, 16))},
   {k: 'client_name', label: 'Client', f: (v, r) => `<b>${esc(v || r.client)}</b>`},
+  {k: 'raised_by', label: 'Raised by', f: v => v === 'staff' ? '<span class="badge b-warn" title="Cloudstaff staff member writing from the client\'s address">staff</span>' : 'client'},
   {k: 'target', label: 'About', f: v => `<span class="badge b-comp">${esc(catLbl(v))}</span>`},
   {k: 'severity', label: 'Severity', f: v => `<span class="badge" style="background:${SEV_COL[v]}">${esc(v)}</span>`},
   {k: 'churn', label: 'Churn threat', f: v => v ? '<span class="badge b-churn">yes</span>' : ''},
@@ -485,12 +487,12 @@ const COMP_COLS = [
   {k: 'meet_days', label: 'Meeting (days)', n: 1, f: v => v === null ? '–' : fmt(v)},
   {k: 'first', label: 'First response', f: v => `<span class="badge" style="background:${CH_COL[v]};color:${v === 'none' ? 'inherit' : '#fff'}">${esc(v)}</span>`},  {k: 'evidence', label: 'What the client said', f: v => `<div style="min-width:280px;max-width:420px;white-space:normal">${esc(v)}</div>`},
 ];
-const CSV_COLS = ['sent', 'client', 'client_name', 'region', 'target', 'target2', 'severity', 'churn', 'diseng', 'evidence', 'subj', 'email_h', 'email_exact', 'replier', 'reply_apology', 'call_days', 'meet_days', 'first', 'th'].map(k => ({k, label: k}));
+const CSV_COLS = ['sent', 'client', 'client_name', 'raised_by', 'region', 'target', 'target2', 'severity', 'churn', 'diseng', 'evidence', 'subj', 'email_h', 'email_exact', 'replier', 'reply_apology', 'call_days', 'meet_days', 'first', 'th'].map(k => ({k, label: k}));
 let cSort = 'sent', cDir = -1;
 function compRows() {
   const q = ($('compSearch').value || $('topSearch').value).trim().toLowerCase(), mode = $('compResp').value;
   return curComps.filter(r => !q || [r.client, r.client_name, r.evidence, r.subj].join(' ').toLowerCase().includes(q))
-    .filter(r => mode === 'all' || (mode === 'none' && r.email_h === null) || (mode === 'slow' && r.email_h > 24) || (mode === 'nocall' && r.call_days === null && r.meet_days === null) || (mode === 'apol' && r.reply_apology))
+    .filter(r => mode === 'all' || (mode === 'none' && r.email_h === null) || (mode === 'slow' && r.email_h > 24) || (mode === 'nocall' && r.call_days === null && r.meet_days === null) || (mode === 'apol' && r.reply_apology) || (mode === 'byclient' && r.raised_by !== 'staff') || (mode === 'bystaff' && r.raised_by === 'staff'))
     .sort((a, b) => { const x = a[cSort], y = b[cSort]; return x === y ? 0 : x === null ? 1 : y === null ? -1 : (x > y ? 1 : -1) * cDir; });
 }
 function rComplaints(f) {
