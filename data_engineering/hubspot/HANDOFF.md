@@ -1,6 +1,16 @@
-# Handoff: HubSpot email analysis (as of 2026-12-03)
+# Handoff: HubSpot email analysis (as of 2026-12-07)
 
 This file is for a new Claude session continuing this work. Read it first, then `data_engineering/CATALOG.md` (the Hubspot section). The memory note `hubspot-email-tab` covers the same ground in short form.
+
+## Where things stand (2026-12-07)
+
+- **Full LLM labelling run:** 229 of 443 batches done (10,305 of 19,907 threads), 0 invalid. Next batch is b229. Carry on with `FULL_RUN.md` (runbook and status log). Run more waves only when the user asks.
+- **Client Thread Explorer:** rebuilt 2026-12-07 with the LLM labels. A **Show labels** button puts each thread's labels beside the conversation. See `explorer/README.md`.
+- **After the run:** `ML_TRANSITION_PLAN.md` is the plan for moving to ML classifiers, with the LLM kept for the ambiguous labels and rare churn signals. It includes a first baseline on the labels so far.
+- **New scripts (2026-12-07):** `evidence_check.py` (are evidence quotes verbatim; `status` doesn't check) and `offload_baseline.py` (the classifier baseline).
+- **Uncommitted:** the explorer changes (`prep_explorer.py`, `explorer_template.html`, `explorer/README.md`), the two new scripts, and these doc updates. Commit only when the user asks.
+
+The rest of this file is the background up to 2026-12-03. Where it conflicts with the above or with `FULL_RUN.md`, those are newer.
 
 ## Goal
 
@@ -42,7 +52,7 @@ Thread ids and message keys come out the same when steps 1–6 are re-run on the
 
 ## Durable outputs (OneDrive `Data Engineering/Hubspot email analysis/`)
 
-- `2026-12-02_Client_Thread_Explorer.html`: offline HTML page (17 MB, contains client emails, confidential).
+- `2026-12-07_Client_Thread_Explorer.html`: offline HTML page (32 MB, contains client emails and staff names, confidential: keep on OneDrive, never publish or upload). Has the LLM labels for 10,305 threads. Older builds (`2026-12-02_…`, 17 MB) are superseded.
 - `Hubspot email analysis.xlsx`: complaints, client summary, useful threads, topics, unmatched domains, timeline sample.
 - `Client complaints - validation sample.xlsx`: 217 rows for the user to hand-label (**not done yet**).
 - `Thread sample - LLM labels.xlsx`: the 434-thread sample with Sonnet labels and summaries.
@@ -115,24 +125,26 @@ Thread ids and message keys come out the same when steps 1–6 are re-run on the
      - New scripts: `full_run.py` (wave runner), `followup.py`, `gaps.py`, `validate.py`.
      - `clients.py` reads confirmed domains from the gaps readout (`unmatched_domains` sheet, `confirm_shortcode`).
      - Gaps readout: OneDrive `Hubspot email analysis/Hubspot gaps readout.xlsx`. Model not finally chosen; recommendation is Sonnet via in-session agents (about 175–200k tokens per 45-thread batch, so roughly 430 batches for 17.7k worthwhile threads).
-3. **Which model for the full run** (19.3k useful threads):
-   - With in-session agents, Haiku costs about the same tokens as Sonnet, and Sonnet is better on add-staff.
-   - Via the API, Haiku 5.5 is about 20× cheaper per token, and the Batch API halves either.
-   - The user has not decided.
-4. **Production design** (proposed, not started):
+3. **Which model for the full run:** settled in practice: Sonnet via in-session agents, waves of 10 (see `FULL_RUN.md`).
+   - For production, via the API, Haiku 5.5 is about 20× cheaper per token, and the Batch API halves either. Still open; see decision 1 in `ML_TRANSITION_PLAN.md`.
+4. **Production design** (planned 2026-12-07 in `ML_TRANSITION_PLAN.md`, not started; the outline below is the original proposal):
    - deterministic layer
    - local text classifier on LLM labels, routing low-confidence and high-stakes cases to Claude via the Batch API with structured outputs
    - monthly retraining and an audit sample
    - **Blocked on:** whether there is an API key, and whether policy allows sending client emails to the API.
-   - A free first step: prototype the topic classifier on the existing labels.
+   - A free first step: prototype the topic classifier on the existing labels. **Done as a quick baseline on 2026-12-07** (TF-IDF + logistic regression, 10,305 threads, held-out clients): numbers in `ML_TRANSITION_PLAN.md`, "Early baseline".
 5. **Waiting on the user**:
    - hand labels in `Client complaints - validation sample.xlsx` (then run `complaints.py score --human`)
    - shortcodes for unmatched domains
+   - the competitor flags logged as "worth a look" in `FULL_RUN.md` (b209 th 22129, b211 th 133535, b226 th 128462)
+   - the decisions listed in `ML_TRANSITION_PLAN.md`
 
 ## Gotchas
 
 - Windows plus Git Bash: patching Python through heredocs turned `\b` into a backspace (`\x08`) twice. Use the Edit tool for regexes, and check with `grep -c $'\x08'`.
 - `PYTHONIOENCODING=utf-8` is needed when printing email text.
 - Agents sometimes write part files and `cat` them together; check the output folder for leftover `*_part*.jsonl`.
-- The pipeline code is committed on branch `ub-reason-llm-spotchecks` (commit `c376c59` and earlier). Commit only when the user asks, and never commit outputs (they contain client data).
+- The pipeline code is committed on branch `ub-reason-llm-spotchecks` (latest `393cfe2`, ML transition plan). Commit only when the user asks, and never commit outputs (they contain client data).
 - StaffCentral's `Customer Issued Email` sometimes holds a client contact's or a shared mailbox's address (e.g. a staffer listed with the client manager's address). `scrub.py` keeps an address only when it is unique and its local part carries the staffer's own name or username (3,301 kept, 247 dropped).
+- `full_run.py repair` doesn't add missing keys. When `status` says a batch is invalid because one thread lacks a key (b216 lacked `suggested_topic`), add it as null by hand and log the fix in `repairs.log`, or relabel the batch.
+- `labels.parquet` only updates when `merge` runs. The explorer and the baseline script read `out/` directly, so they can be newer than it.

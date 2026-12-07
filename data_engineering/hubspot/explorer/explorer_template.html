@@ -158,6 +158,27 @@ details.chart-data .tbl-wrap{max-height:280px;margin-top:8px}
 .pick select{max-width:640px}
 .legend-row{display:flex;gap:14px;flex-wrap:wrap;font-size:var(--font-size-xs);color:var(--color-text-base-secondary);margin-bottom:10px}
 .sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+/* ---- LLM labels panel (Thread view, hidden until "Show labels") ---- */
+.split{display:block}
+.split.on{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);gap:var(--component-tile-padding);align-items:start}
+.lab-panel{display:none}
+.split.on .lab-panel{display:block;position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;border:1px solid var(--border-color-default);border-radius:var(--radius-lg);padding:12px 14px;background:var(--color-surface-secondary)}
+.lab-panel h4{margin:0 0 8px;font-family:var(--font-family-heading);font-size:var(--font-size-md);display:flex;align-items:center;gap:8px}
+.lab-sum{line-height:1.5;margin:0 0 10px;font-size:var(--font-size-sm)}
+.lab-sec{font-size:var(--font-size-2xs);font-weight:var(--font-weight-bold);text-transform:uppercase;letter-spacing:.04em;color:var(--color-text-base-secondary);margin:12px 0 6px}
+.lab-kv{width:100%;border-collapse:collapse;font-size:var(--font-size-xs)}
+.lab-kv td{padding:4px 6px;border-bottom:1px solid var(--border-color-default);vertical-align:top}
+.lab-kv td:first-child{color:var(--color-text-base-secondary);width:38%;white-space:nowrap}
+.lab-sig{border-left:3px solid var(--color-feature-03);background:var(--color-surface-primary);border-radius:var(--radius-md);padding:6px 8px;margin-bottom:6px;font-size:var(--font-size-xs)}
+.lab-sig q{display:block;font-style:italic;margin-top:3px;color:var(--color-text-base-secondary)}
+.lab-sig .miss{color:var(--color-feature-07);font-size:var(--font-size-2xs)}
+.lab-panel pre{white-space:pre-wrap;word-break:break-word;font-family:var(--font-family-mono);font-size:var(--font-size-2xs);background:var(--color-surface-primary);border:1px solid var(--border-color-default);border-radius:var(--radius-md);padding:8px;margin:6px 0 0}
+.lab-panel details summary{cursor:pointer;font-size:var(--font-size-xs);font-weight:var(--font-weight-semibold);color:var(--color-brand-primary-strong)}
+mark.evq{background:var(--color-feature-02-soft);border-bottom:2px solid var(--color-feature-02);padding:0 1px}
+.r-high{background:var(--color-feature-03-bold);color:var(--color-surface-primary)}
+.r-medium{background:var(--color-feature-02);color:var(--color-text-base-primary)}
+.r-low{background:var(--color-brand-primary-soft);color:var(--color-brand-primary-strong)}
+.r-none{background:var(--color-surface-primary);color:var(--color-text-base-secondary);border:1px solid var(--border-color-default)}
 </style>
 </head>
 <body>
@@ -241,10 +262,11 @@ details.chart-data .tbl-wrap{max-height:280px;margin-top:8px}
 
     <!-- ================= Thread view ================= -->
     <section class="page" id="p-thread">
-      <div class="pick"><input id="thSearch" placeholder="Filter complaint threads by client or subject"><select id="thPick"></select></div>
+      <div class="pick"><select id="thSet"><option value="comp">Complaint threads</option><option value="lab">Threads with LLM labels</option><option value="all">All threads with text</option></select><input id="thSearch" placeholder="Filter threads by client or subject"><select id="thPick"></select></div>
       <div class="kpis" id="thKpis"></div>
       <div class="legend-row"><span><span class="sw" style="background:var(--color-feature-04)"></span>Client email</span><span><span class="sw" style="background:var(--color-feature-01)"></span>Cloudstaff email</span><span><span class="sw" style="background:var(--color-feature-03)"></span>Complaint</span><span><span class="sw" style="background:var(--color-feature-02)"></span>Call / meeting / task (date only)</span><span>Dashed line = time between messages; orange = over 24 h</span></div>
-      <div class="card"><div class="card-head"><h3 id="thTitle">Conversation</h3><span id="thSub"></span></div><div class="card-body"><div class="tl" id="thTl"></div></div></div>
+      <div class="card"><div class="card-head"><h3 id="thTitle">Conversation</h3><span id="thSub"></span><button class="btn-mini" id="btnLabels" style="flex-shrink:0;white-space:nowrap" title="Show the LLM's structured labels for this thread beside the conversation"><i class="fa-solid fa-tags"></i> Show labels</button></div>
+        <div class="card-body"><div class="split" id="thSplit"><div class="tl" id="thTl"></div><aside class="lab-panel" id="thLab"></aside></div></div></div>
     </section>
 
     <!-- ================= Clients ================= -->
@@ -377,6 +399,19 @@ const R = D.replies, REPLIES = R.h.map((h, i) => ({client: R.client[i], month: R
 const CL = Object.fromEntries(CLIENTS.map(c => [c.client, c]));
 const TH = Object.fromEntries(THREADS.map(t => [t.th, t]));
 const MSG_BY_TH = groupBy(MSGS, m => m.th), ACT_BY_CL = groupBy(ACTS, a => a.client), COMP_BY_TH = groupBy(COMPS, c => c.th);
+const LAB = D.labels ? Object.fromEntries(cols2rows(D.labels).map(l => [l.th, l])) : {};
+// messages of labelled threads without a complaint ship gzip + base64; unpack once after load and add them
+let labMsgsState = D.lab_messages_gz ? 'loading' : 'none';
+(async () => {
+  if (!D.lab_messages_gz) return;
+  try {
+    const bin = Uint8Array.from(atob(D.lab_messages_gz), c => c.charCodeAt(0));
+    const txt = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    cols2rows(JSON.parse(txt)).forEach(m => { if (!MSG_BY_TH.has(m.th)) MSG_BY_TH.set(m.th, []); MSG_BY_TH.get(m.th).push(m); });
+    labMsgsState = 'ready';
+  } catch (e) { labMsgsState = 'failed'; console.error(e); }
+  if (page === 'thread') render();
+})();
 const COMP_BY_CL = groupBy(COMPS, c => c.client), TH_BY_CL = groupBy(THREADS, t => t.client);
 REPLIES.forEach(r => r.region = (CL[r.client] || {}).region || 'Unknown');
 const REGIONS = uniq(CLIENTS.map(c => c.region));
@@ -505,21 +540,72 @@ $('topSearch').oninput = () => { if (page !== 'complaints') go('complaints'); el
 $('btnCsv').onclick = () => download('complaints_in_view.csv', compRows(), CSV_COLS);
 
 // ---------------- Thread view
+const HAS_LAB = Object.keys(LAB).length > 0;
+if (!HAS_LAB) $('thSet').querySelector('option[value="lab"]').remove();
+function threadSet(set) {
+  if (set === 'lab') return Object.keys(LAB).map(k => TH[k]).filter(t => t && t.has_text);
+  if (set === 'all') return THREADS.filter(t => t.has_text);
+  return [...COMP_BY_TH.keys()].map(k => TH[k]).filter(Boolean);
+}
 function threadList() {
   const q = $('thSearch').value.trim().toLowerCase();
-  const ths = [...COMP_BY_TH.keys()].map(k => TH[k]).filter(Boolean)
-    .filter(t => !q || [t.client, (CL[t.client] || {}).name, t.subject].join(' ').toLowerCase().includes(q))
+  return threadSet($('thSet').value)
+    .filter(t => !q || [t.client, (CL[t.client] || {}).name, t.subject, (LAB[t.th] || {}).summary].join(' ').toLowerCase().includes(q))
     .sort((a, b) => (b.last || '').localeCompare(a.last || ''));
-  return ths;
+}
+function pickLabel(t) {
+  const l = LAB[t.th], bits = [];
+  if (t.complaints) bits.push(`${t.complaints} complaint${t.complaints > 1 ? 's' : ''}`);
+  if (l) bits.push(`${TOPIC_LBL(l.topic)}${l.churn_risk && l.churn_risk !== 'none' ? ' · churn ' + l.churn_risk : ''}`);
+  return `${esc(t.last)} · ${esc((CL[t.client] || {}).name || t.client)} · ${esc((t.subject || '').slice(0, 80))}${bits.length ? ' (' + esc(bits.join('; ')) + ')' : ''}`;
 }
 function fillThreadPick() {
-  const ths = threadList();
-  $('thPick').innerHTML = ths.slice(0, 800).map(t => `<option value="${t.th}">${esc(t.last)} · ${esc((CL[t.client] || {}).name || t.client)} · ${esc((t.subject || '').slice(0, 80))} (${t.complaints} complaint${t.complaints > 1 ? 's' : ''})</option>`).join('');
+  const ths = threadList(), shown = ths.slice(0, 800);
+  if (curThread && !shown.some(t => t.th === curThread)) { const cur = ths.find(t => t.th === curThread); if (cur) shown.unshift(cur); }
+  $('thPick').innerHTML = shown.map(t => `<option value="${t.th}">${pickLabel(t)}</option>`).join('');
   if (curThread && ths.some(t => t.th === curThread)) $('thPick').value = curThread;
 }
+$('thSet').onchange = () => { fillThreadPick(); curThread = +$('thPick').value || null; render(); };
 $('thSearch').oninput = () => { fillThreadPick(); curThread = +$('thPick').value || null; render(); };
 $('thPick').onchange = () => { curThread = +$('thPick').value; render(); };
-function openThread(th) { curThread = th; $('thSearch').value = ''; go('thread'); }
+function openThread(th) {
+  curThread = th; $('thSearch').value = '';
+  if (!threadSet($('thSet').value).some(t => t.th === th)) $('thSet').value = COMP_BY_TH.has(th) ? 'comp' : LAB[th] ? 'lab' : 'all';
+  go('thread');
+}
+// ---- LLM labels panel: hidden by default, toggled by the button; the choice stays when switching threads
+let showLabels = false;
+$('btnLabels').onclick = () => { showLabels = !showLabels; render(); };
+const RISK_TIP = {high: 'client cutting headcount or ending the contract', medium: 'complaint or price pushback with negative tone or escalation, payment problem with negative tone, or a competitor / in-house mention', low: 'one warning sign', none: 'no warning signs'};
+const lblv = v => v === null || v === undefined || v === '' ? '<span class="note" style="margin:0">–</span>' : esc(String(v).replace(/_/g, ' '));
+function labelPanel(l, text) {
+  if (!l) return `<h4><i class="fa-solid fa-tags"></i> LLM labels</h4><p class="note">Not labelled yet: this thread's batch has not been run, or the thread is not in the labelling sample.</p>`;
+  const kv = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`;
+  const sigs = (l.signals || []).map(s => {
+    const q = (l.evidence || {})[s];
+    const found = q && text.includes(q.toLowerCase());
+    return `<div class="lab-sig"><b>${esc(s.replace(/_/g, ' '))}</b>${q ? `<q>${esc(q)}</q>${found ? '' : '<div class="miss">quote not visible in the trimmed text on the left</div>'}` : ''}</div>`;
+  }).join('') || '<p class="note" style="margin:0">No signals.</p>';
+  const raw = {th: l.th, batch: l.batch};
+  ['topic', 'subtopic', 'topic_2', 'suggested_topic', 'stage', 'outcome', 'signals', 'evidence', 'staff_involved', 'reduce_reason', 'client_sentiment', 'nature', 'summary', 'confidence'].forEach(k => raw[k] = l[k]);
+  return `<h4><i class="fa-solid fa-tags"></i> LLM labels <span class="badge r-${esc(l.churn_risk)}" title="${esc(RISK_TIP[l.churn_risk] || '')}">churn risk: ${esc(l.churn_risk)}</span></h4>`
+    + `<p class="lab-sum">${esc(l.summary || '')}</p>`
+    + '<div class="lab-sec">Classification</div><table class="lab-kv">'
+    + kv('Topic', lblv(l.topic) + (l.suggested_topic ? ` <span class="note" style="margin:0">(${esc(l.suggested_topic)})</span>` : ''))
+    + kv('Subtopic', lblv(l.subtopic)) + kv('Second topic', lblv(l.topic_2)) + kv('Stage', lblv(l.stage)) + kv('Outcome', lblv(l.outcome))
+    + kv('Client sentiment', lblv(l.client_sentiment)) + kv('Nature', lblv(l.nature))
+    + kv('Confidence', l.confidence === null || l.confidence === undefined ? '–' : fmt(l.confidence, 2)) + '</table>'
+    + `<div class="lab-sec">Signals and evidence (${(l.signals || []).length})</div>${sigs}`
+    + (l.reduce_reason ? `<table class="lab-kv">${kv('Reduce reason', lblv(l.reduce_reason))}</table>` : '')
+    + `<div class="lab-sec">Staff involved (${(l.staff_involved || []).length})</div>`
+    + ((l.staff_involved || []).length ? (l.staff_involved || []).map(s => `<span class="badge b-blue" style="margin:0 4px 4px 0">${esc(s)}</span>`).join('') : '<p class="note" style="margin:0">None.</p>')
+    + `<div class="lab-sec">Raw output</div><details><summary>JSON as written by the model (batch ${esc(l.batch)})</summary><pre>${esc(JSON.stringify(raw, null, 2))}</pre></details>`
+    + '<p class="note" style="margin-top:10px">Labels are per thread, from the digest the model read. Churn risk is worked out from the labels by a fixed rule, not by the model. Evidence quotes are highlighted in the conversation.</p>';
+}
+function markQuotes(html, quotes) {   // html is already escaped; quotes are raw strings
+  quotes.forEach(q => { if (q && q.length > 3) { const e = esc(q); html = html.split(e).join(`<mark class="evq">${e}</mark>`); } });
+  return html;
+}
 const ts = s => new Date(s.replace(' ', 'T'));
 function gapHtml(a, b, plain) {   // a, b: {t: Date, dateonly}; plain = day gaps without the "time not recorded" note
   if (!a || !b) return '';
@@ -530,7 +616,7 @@ function gapHtml(a, b, plain) {   // a, b: {t: Date, dateonly}; plain = day gaps
   const h = (b.t - a.t) / 36e5;
   return `<div class="gap ${h > 24 ? 'long' : ''}">${h < 0 ? 'sent around the same time (time zones differ)' : fmtH(h) + ' later'}</div>`;
 }
-function msgHtml(m, compAnswer) {
+function msgHtml(m, compAnswer, quotes) {
   const cls = m.complaint ? 'complaint' : m.party === 'client' ? 'client' : m.party === 'cloudstaff' ? 'cloudstaff' : '';
   const b = [];
   if (m.complaint) b.push(`<span class="badge b-comp"><i class="fa-solid fa-triangle-exclamation"></i> Complaint: ${esc(catLbl(m.complaint))} · ${esc(m.severity)}</span>`);
@@ -541,7 +627,7 @@ function msgHtml(m, compAnswer) {
   if (compAnswer !== undefined) b.push(`<span class="badge b-ok"><i class="fa-solid fa-flag-checkered"></i> First response to complaint: ${fmtH(compAnswer)}</span>`);
   const who = m.party === 'client' ? 'Client' : m.party === 'cloudstaff' ? 'Cloudstaff' : m.party === 'cs_staff' ? 'Cloudstaff staff (client address)' : 'Unknown sender';
   return `<div class="ev ${cls}"><div class="ev-top"><span class="when">${esc(m.sent)}${m.dateonly ? ' (time not recorded)' : ''}</span><span class="who">${who}: ${esc(m.who || m.email || '')}</span>${b.join('')}</div>`
-    + (m.subj ? `<div class="ev-subj">${esc(m.subj)}</div>` : '') + `<div class="ev-text">${esc(m.text)}</div>` + (m.evidence ? `<div class="ev-ev">${esc(m.evidence)}</div>` : '') + '</div>';
+    + (m.subj ? `<div class="ev-subj">${esc(m.subj)}</div>` : '') + `<div class="ev-text">${quotes ? markQuotes(esc(m.text), quotes) : esc(m.text)}</div>` + (m.evidence ? `<div class="ev-ev">${esc(m.evidence)}</div>` : '') + '</div>';
 }
 const ACT_LBL = {meeting: ['fa-people-group', 'Meeting'], call: ['fa-phone', 'Call'], task: ['fa-list-check', 'Task'], call_mention: ['fa-phone-volume', 'Call mentioned in an email']};
 function actHtml(a) {
@@ -553,8 +639,17 @@ function rThread() {
   fillThreadPick();
   if (!curThread) curThread = +$('thPick').value || null;
   const t = TH[curThread];
-  if (!t) { $('thTl').innerHTML = '<p>Pick a thread above, or click a complaint on the Complaints page.</p>'; $('thKpis').innerHTML = ''; return; }
+  $('thSplit').classList.toggle('on', showLabels);
+  $('btnLabels').innerHTML = showLabels ? '<i class="fa-solid fa-eye-slash"></i> Hide labels' : '<i class="fa-solid fa-tags"></i> Show labels';
+  if (!t) { $('thTl').innerHTML = '<p>Pick a thread above, or click a complaint on the Complaints page.</p>'; $('thKpis').innerHTML = ''; $('thLab').innerHTML = ''; return; }
   const ms = (MSG_BY_TH.get(curThread) || []).slice();
+  if (!ms.length && LAB[curThread] && labMsgsState !== 'ready') {
+    $('thTl').innerHTML = labMsgsState === 'failed' ? '<p>The messages of labelled threads could not be unpacked in this browser (needs a current Chrome, Edge, Firefox or Safari).</p>' : '<p>Unpacking the messages of labelled threads…</p>';
+    $('thKpis').innerHTML = ''; $('thLab').innerHTML = showLabels ? labelPanel(LAB[curThread], '') : ''; return;
+  }
+  const lab = LAB[curThread];
+  const quotes = showLabels && lab ? Object.values(lab.evidence || {}) : null;
+  $('thLab').innerHTML = showLabels ? labelPanel(lab, ms.map(m => (m.text || '') + ' ' + (m.subj || '')).join('\n').toLowerCase()) : '';
   const comps = COMP_BY_TH.get(curThread) || [];
   const cmap = Object.fromEntries(comps.map(c => [c.sent, c]));
   // first Cloudstaff message after each complaint
@@ -562,7 +657,7 @@ function rThread() {
   ms.forEach((m, i) => { if (m.complaint) { const c = cmap[m.sent]; const nx = ms.slice(i + 1).find(x => x.party === 'cloudstaff'); if (nx && c && c.email_h !== null && !answers.has(nx)) answers.set(nx, c.email_h); } });
   const lo = new Date(t.first), hi = new Date(t.last); lo.setDate(lo.getDate() - 1); hi.setDate(hi.getDate() + 7);
   const acts = (ACT_BY_CL.get(t.client) || []).filter(a => { const d = new Date(a.date); return d >= lo && d <= hi; });
-  const items = ms.map(m => ({t: ts(m.sent), dateonly: m.dateonly, html: msgHtml(m, answers.get(m)), party: m.party}))
+  const items = ms.map(m => ({t: ts(m.sent), dateonly: m.dateonly, html: msgHtml(m, answers.get(m), quotes), party: m.party}))
     .concat(acts.map(a => ({t: new Date(a.date + 'T12:00'), dateonly: true, html: actHtml(a), party: 'act'})))
     .sort((a, b) => a.t - b.t);
   let h = '';

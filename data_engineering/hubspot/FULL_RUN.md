@@ -64,12 +64,15 @@ Run from the repo root with `.venv/Scripts/python.exe`. Set `PYTHONIOENCODING=ut
    - An agent stopped by the spend limit often still wrote a complete file. `status` checks thread count, order and schema, so trust it.
    - Anything `invalid` or still `staged` goes into the next wave.
 5. After each few waves, run `python data_engineering/hubspot/thread_sample.py merge --out <full_run>`. It writes `labels.parquet`, with churn risk and the staff emails / CSIDs worked out.
+6. `status` does not check that evidence quotes are verbatim. Every few waves, run `python data_engineering/hubspot/evidence_check.py <full_run> --from <first> --to <last>`. It looks for each quote in its thread's digest, ignoring case and whitespace, and lists any it can't find.
+7. To show the new labels in the Client Thread Explorer, rebuild it with `prep_explorer.py --labels <full_run>` (see `explorer/README.md`). It reads `out/` directly, so it doesn't need `merge`.
 
 ## Limits and cost
 
 - About 140k tokens per batch, so ~60M for 443 batches.
 - The user's 5-hour individual spend limit was reached after about 24 Sonnet agents in the first window. In the second window it was reached after about 41 agents, partway through wave 4. Plan about 3 waves per limit window.
 - When an agent fails with "spend limit", stop and wait for the reset. Don't launch new ones until then.
+- On 2026-12-07, 3 waves (30 agents, ~114–144k tokens each) ran in one window without reaching the limit.
 - The user chose waves of 10 (2026-12-03).
 
 ## When the user confirms unmatched domains
@@ -102,9 +105,11 @@ Add one line per wave.
 | 2026-12-04 20:30 | wave 17: b160–b169 | 450/450 valid, no repairs; evidence 246/246 verbatim | Totals: 170/443, 7,650 threads |
 | 2026-12-04 | wave 18: b170–b179 | 450/450 valid, no repairs; evidence 245/245 verbatim (1 differs only in whitespace) | Totals: 180/443, 8,100 threads |
 | 2026-12-04 | wave 19: b180–b189 | 450/450 valid, no repairs; evidence 264/264 verbatim | Totals: 190/443, 8,550 threads |
+| 2026-12-04 | wave 20: b190–b199 | 9 of 10 valid; b197 invalid (relabelled in wave 21). Evidence 265/266 verbatim: b192 th 23775 `escalation_to_management` quote not found in the thread | Not logged at the time; row added 2026-12-07 from file dates and `status` |
 | 2026-12-07 | wave 21: b197 (relabel, was invalid) + b200–b208 | 450/450 valid, no repairs | 114–134k tokens per batch, no spend limit hit. Agents mostly unsure about outcome when same-day message order is unknown, and add_staff when the role isn't stated as new. Totals: 209/443, 9,405 threads |
 | 2026-12-07 | wave 22: b209–b218 | 450/450 valid after a manual fix: b216 th 13856 was missing the `suggested_topic` key (added as null, topic not `other`; logged in `repairs.log`) | 118–144k tokens per batch, no spend limit hit (20 agents this window). b212/b216/b218 each edited one quote after their own check. Competitor flags worth a look: b209 th 22129 (client direct-hired 8 staff), b211 th 133535 (contractor taken in-house). Totals: 219/443, 9,855 threads |
 | 2026-12-07 | wave 23: b219–b228 | 450/450 valid, no repairs | 118–138k tokens per batch; no spend limit hit after 30 agents this window. b226 th 128462 (client buying out staff to hire directly) worth a competitor-flag check. Totals: 229/443, 10,305 threads |
+| 2026-12-07 | **checkpoint after wave 23** | `status`: 229 done, 0 invalid, 214 waiting. Evidence check over b190–b228: 1,079/1,080 verbatim (the b192 miss above) | Next batch is b229. `labels.parquet` is stale (5,850 rows, from wave 13); re-run `merge` before using it. The explorer was rebuilt with these labels (see below) |
 | 2026-12-03 21:25 | wave 10: b090–b099 | 450/450 valid, no repairs | 30 agents in the 21:10 window, no limit hit. Totals: 100/443 batches, 4,500 threads; evidence 2,570/2,570 verbatim |
 | 2026-12-03 | wave 9: b080–b089 | 450/450 valid, no repairs | Stopped here as asked. Totals: 90/443 batches, 4,050 threads, 751 clients; evidence 2,284/2,284 verbatim. Agents' reports still show a few real first names left by the scrubber (known residual) |
 | 2026-12-03 14:57 | wave 7: b060–b069 | 450/450 valid, no repairs | b066 said it used a "labelling script"; spot-check shows normal, thread-specific summaries and label spread, so kept. b063 marked about half as many signals per thread as the other batches (0.24 vs ~0.5): a candidate for the human validation sample. Totals: 70/443, 3,150 threads |
@@ -114,6 +119,8 @@ Add one line per wave.
 
 ## After the run
 
+The plan for moving to ML classifiers plus an LLM for the hard labels is in `ML_TRANSITION_PLAN.md`. Its Phase 0 covers the steps below.
+
 - `merge` → `labels.parquet`.
 - Roll up to client × month: signals, sentiment, add/reduce indicators, reduce reasons, competitor mentions, complaints (`raised_by` client vs staff), reply times, follow-up on unanswered threads. Join on `thread_id` → catalog (client, first/last date).
 - Join `staff_involved_csid` to StaffCentral / PB4108 / staff NPS.
@@ -122,4 +129,4 @@ Add one line per wave.
   - `python data_engineering/hubspot/validate.py sample --run work/full_run` writes `Thread labels - validation sample.xlsx` (blind, 120 threads).
   - The user fills it.
   - `validate.py score` gives the accuracy figures.
-- Add the outputs to `export.py` and the explorer.
+- Add the outputs to `export.py`. The explorer already shows them (`--labels`, since 2026-12-07).

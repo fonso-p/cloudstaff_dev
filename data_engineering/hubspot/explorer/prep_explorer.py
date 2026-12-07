@@ -1,7 +1,12 @@
 """Build the JSON for the Client Thread Explorer (explorer_template.html).
 
     python prep_explorer.py --work <pipeline dir with signals/ timeline/ catalog/ threads/> --out explorer.json
-                            [--cmp <dir with complaints.parquet>] [--scrub]
+                            [--cmp <dir with complaints.parquet>] [--labels <full_run dir>] [--scrub]
+
+--labels embeds the thread labels from the full LLM run (<full_run>/out/bNNN.jsonl, read directly so the
+page always shows every batch labelled so far) plus the rule-based churn risk. Labelled threads also get
+their messages embedded (TEXT_LABELLED characters each), so the Thread view can show the conversation and
+its labels side by side.
 
 --scrub writes the SCRUBBED view: every message text, subject, sender, quote, call/meeting note and
 Cloudstaff person name goes through scrub.py (the same rules and placeholders as the LLM labelling run),
@@ -23,7 +28,9 @@ What goes in (kept small enough to embed in one HTML file):
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
+import gzip
 import json
 import math
 import re
@@ -39,6 +46,7 @@ from clients import load_clients  # noqa: E402
 from signals import client_tz  # noqa: E402
 
 TEXT_DEFAULT, TEXT_COMPLAINT, TEXT_REPLY = 300, 1500, 900
+TEXT_LABELLED = 600   # messages of threads with LLM labels (--labels), so evidence quotes are mostly visible
 ACT_WINDOW_DAYS = 30
 
 
@@ -99,6 +107,28 @@ def columns(df: pd.DataFrame) -> dict:
     return {c: [clean(v) for v in df[c].tolist()] for c in df.columns}
 
 
+LABEL_KEYS = ["topic", "subtopic", "topic_2", "suggested_topic", "stage", "outcome", "signals", "evidence",
+              "staff_involved", "reduce_reason", "client_sentiment", "nature", "summary", "confidence"]
+
+
+def load_labels(run: Path) -> pd.DataFrame:
+    """Every valid label line in <run>/out/bNNN.jsonl, one row per thread, with the rule-based churn risk."""
+    from thread_sample import churn_risk
+    rows = []
+    for p in sorted((run / "out").glob("b*.jsonl")):
+        for line in open(p, encoding="utf-8"):
+            if not line.strip():
+                continue
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            r = {"th": int(d["th"]), "batch": p.stem, **{k: d.get(k) for k in LABEL_KEYS}}
+            r["churn_risk"] = churn_risk(d.get("signals") or [], d.get("client_sentiment"), d.get("subtopic"), d.get("stage"))
+            rows.append(r)
+    return pd.DataFrame(rows).drop_duplicates("th", keep="last")
+
+
 def scrub_view(out: dict, W: Path) -> dict:
     """Replace personal data in the explorer payload with scrub.py placeholders (in place) and leak-check it."""
     from scrub import EMAIL, PHONE, TEL_LINK, URL, _phone_ok, build_scrubber
@@ -129,11 +159,13 @@ def scrub_view(out: dict, W: Path) -> dict:
             return sc.person_id[key]
         return users.setdefault(u.lower(), f"<CS_USER_{len(users) + 1}>")
 
-    M = out["messages"]
-    for i, th in enumerate(M["th"]):
-        c = th_client.get(th)
-        for k in ("who", "email", "subj", "text", "evidence"):
-            M[k][i] = s(M[k][i], th, c)
+    for M in (out["messages"], out.get("lab_messages")):
+        if not M:
+            continue
+        for i, th in enumerate(M["th"]):
+            c = th_client.get(th)
+            for k in ("who", "email", "subj", "text", "evidence"):
+                M[k][i] = s(M[k][i], th, c)
     for r in out["complaints"]:
         r["evidence"], r["subj"] = s(r["evidence"], r["th"], r["client"]), s(r["subj"], r["th"], r["client"])
         r["replier"], r["client_name"] = user(r["replier"]), None
@@ -145,6 +177,14 @@ def scrub_view(out: dict, W: Path) -> dict:
     out["replies"]["repliers"] = [user(x) for x in out["replies"]["repliers"]]
     for c in out["clients"]:
         c["name"], c["am"] = None, s(c["am"])
+    if out.get("labels"):
+        L = out["labels"]
+        for i, th in enumerate(L["th"]):
+            c = th_client.get(th)
+            L["summary"][i] = s(L["summary"][i], th, c)
+            L["suggested_topic"][i] = s(L["suggested_topic"][i], th, c)
+            L["evidence"][i] = {k: s(v, th, c) for k, v in (L["evidence"][i] or {}).items()}
+            L["staff_involved"][i] = [s(v, th, c) for v in (L["staff_involved"][i] or [])]
 
     # leak check over every string in the payload: no email, link or phone may survive
     texts, where = [], []
@@ -188,9 +228,12 @@ def main() -> None:
     ap.add_argument("--work", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--cmp", type=Path, help="folder with complaints.parquet (default <work>/cmp)")
+    ap.add_argument("--labels", type=Path, help="full LLM run folder (with out/bNNN.jsonl) to embed thread labels")
     ap.add_argument("--scrub", action="store_true", help="write the scrubbed view")
     args = ap.parse_args()
     W = args.work
+    labels = load_labels(args.labels) if args.labels else pd.DataFrame(columns=["th", "batch", *LABEL_KEYS, "churn_risk"])
+    lab_threads = set(labels.th)
 
     clients = load_clients()
     tzs = client_tz(clients)
@@ -214,8 +257,8 @@ def main() -> None:
            {"step": "Threads with a confirmed complaint", "rows": len(comp_threads)},
            {"step": "Clients with a confirmed complaint", "rows": len(comp_clients)}]
 
-    # ---- messages of complaint threads; date-only messages sort at the end of their day
-    m = ms[ms.thread_id.isin(comp_threads)].copy()
+    # ---- messages of complaint threads (and labelled threads); date-only messages sort at the end of their day
+    m = ms[ms.thread_id.isin(comp_threads | lab_threads)].copy()
     m["sent"] = pd.to_datetime(m.sent)
     m["sort_t"] = m.sent.where(~m.sent_is_date_only, m.sent.dt.normalize() + pd.Timedelta(hours=23, minutes=59))
     m = m.sort_values(["thread_id", "sort_t", "pos"], ascending=[True, True, False])
@@ -229,7 +272,8 @@ def main() -> None:
     rp = resp[resp.plausible].drop_duplicates("reply_mkey").set_index("reply_mkey")
     m["reply_h"] = m.mkey.map(rp.hours)
     first_reply_to_complaint = set(resp[resp.client_mkey.isin(y.mkey)].reply_mkey)
-    lim = np.where(m.complaint.notna(), TEXT_COMPLAINT, np.where(m.mkey.isin(first_reply_to_complaint), TEXT_REPLY, TEXT_DEFAULT))
+    lim = np.where(m.complaint.notna(), TEXT_COMPLAINT, np.where(m.mkey.isin(first_reply_to_complaint), TEXT_REPLY,
+                   np.where(m.thread_id.isin(lab_threads), TEXT_LABELLED, TEXT_DEFAULT)))
     m["text"] = [trim_sig(t)[:n] for t, n in zip(m.own, lim)]
     m["party"] = m.party.str.replace("?", "", regex=False)
     m["who"] = m.from_name.fillna("").where(m.from_name.fillna("").str.len() > 1, m.from_email)
@@ -241,7 +285,11 @@ def main() -> None:
     same = msgs.subj.fillna("").eq(msgs.groupby("th").subj.shift(1).fillna("")) & msgs.th.eq(msgs.th.shift(1))
     msgs.loc[same, "subj"] = None
     msgs.loc[msgs.who.fillna("").ne(msgs.email.fillna("")) & msgs.who.notna(), "email"] = None
-    qa.append({"step": "Messages in complaint threads (embedded with text)", "rows": len(msgs)})
+    qa.append({"step": "Messages in complaint and labelled threads (embedded with text)", "rows": len(msgs)})
+    if len(labels):
+        qa.append({"step": "Threads with LLM labels (full run, batches done so far)", "rows": len(labels)})
+        qa.append({"step": "  of which found in the thread catalog", "rows": int(labels.th.isin(set(cat.thread_id)).sum())})
+        qa.append({"step": "  of which with messages embedded", "rows": int(labels.th.isin(set(msgs.th)).sum())})
 
     # ---- activities for complaint clients
     acts = tl[tl.client.isin(comp_clients) & tl.event.isin(["meeting", "call", "task", "call (mentioned in email)"])].copy()
@@ -310,9 +358,9 @@ def main() -> None:
     qa.append({"step": "Complaints with no Cloudstaff email reply found in the thread", "rows": int(comps.email_h.isna().sum())})
 
     # ---- threads: useful + complaint threads
-    th = cat[cat.worthwhile | cat.thread_id.isin(comp_threads)].copy()
+    th = cat[cat.worthwhile | cat.thread_id.isin(comp_threads | lab_threads)].copy()
     th["complaints"] = th.thread_id.map(y.groupby("thread_id").size()).fillna(0).astype(int)
-    th["has_text"] = th.thread_id.isin(comp_threads)
+    th["has_text"] = th.thread_id.isin(set(msgs.th))
     th["subject"] = th.subjects.str.split(" | ", regex=False).str[0].fillna("").str.slice(0, 150)
     th["first"] = pd.to_datetime(th["first"]).dt.strftime("%Y-%m-%d")
     th["last"] = pd.to_datetime(th["last"]).dt.strftime("%Y-%m-%d")
@@ -367,13 +415,25 @@ def main() -> None:
             "extract": pd.to_datetime(ms.sent).max().strftime("%Y-%m-%d"), "first_month": months[0],
             "last_month": months[-1], "months": months, "generated": dt.datetime.now().isoformat(timespec="seconds"),
             "act_window_days": ACT_WINDOW_DAYS}
-    out = {"meta": meta, "qa": qa, "complaints": records(comps), "threads": columns(threads), "messages": columns(msgs),
+    lab_only = msgs.th.isin(lab_threads - comp_threads)
+    out = {"meta": meta, "qa": qa, "complaints": records(comps), "threads": columns(threads), "messages": columns(msgs[~lab_only]),
+           "lab_messages": columns(msgs[lab_only]) if lab_only.any() else None,
            "acts": records(acts), "replies": replies, "clients": records(pd.DataFrame(crow)),
+           "labels": columns(labels) if len(labels) else None,
            # the template's generic helpers expect D.rows; the explorer uses the named arrays above
            "rows": []}
     meta["scrubbed"] = False
     if args.scrub:
         out = scrub_view(out, W)
+    # messages of labelled threads without a complaint: gzip + base64, unpacked in the browser on load
+    # (DecompressionStream), which keeps the page about a third of the size
+    lm = out.pop("lab_messages", None)
+    out["lab_messages_gz"] = None
+    if lm:
+        raw = json.dumps(lm, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        out["lab_messages_gz"] = base64.b64encode(gzip.compress(raw, 9)).decode("ascii")
+        print(f"labelled-thread messages: {len(lm['th']):,} messages, {len(raw) / 1e6:.1f} MB -> "
+              f"{len(out['lab_messages_gz']) / 1e6:.1f} MB gzip+base64")
     args.out.write_text(json.dumps(out, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
     print(f"wrote {args.out} ({args.out.stat().st_size / 1e6:.1f} MB): complaints {len(comps):,}, threads {len(threads):,}, "
           f"messages {len(msgs):,}, acts {len(acts):,}, replies {len(rr):,}, clients {len(crow):,}")

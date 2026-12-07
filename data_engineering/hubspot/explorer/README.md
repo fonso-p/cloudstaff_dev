@@ -15,7 +15,7 @@ The built page embeds client email text and staff names. Keep it on OneDrive, an
 |---|---|
 | Overview | Median and mean reply time to client emails; reply time after complaints vs other emails; what clients complain about; the first response channel after a complaint |
 | Complaints | Every confirmed complaint with its email reply time (exact or ≈ approximate), whether the reply apologised, days to a call or meeting, and the first channel. Click a row to open its thread |
-| Thread view | The whole chain, message by message, labelled. Gap lines show the time between messages. Calls, meetings and tasks for the client are woven in by date |
+| Thread view | The whole chain, message by message, labelled. Gap lines show the time between messages. Calls, meetings and tasks for the client are woven in by date. Pick from complaint threads, threads with LLM labels, or all threads with text. **Show labels** (hidden by default) opens the thread's LLM labels beside the conversation; see below |
 | Clients | Per-client complaints, reply times (median, mean, after complaints) and median days between client emails. Click a row to open the timeline |
 | Client timeline | Monthly client vs Cloudstaff emails with a complaints line, then every thread, meeting, call and task in date order |
 | Response times | Median reply by topic and by region, and a table by Cloudstaff sender |
@@ -35,10 +35,30 @@ Run these from the repo root with `.venv/Scripts/python.exe`. `<work>` is a scra
    - g. `data_engineering/hubspot/complaints.py merge --work <work>/cmp`
    - h. `data_engineering/hubspot/timeline.py build --signals <work>/signals --threads <work>/threads --other <work>/other --out <work>/timeline`
    - i. `data_engineering/hubspot/catalog.py --signals <work>/signals --threads <work>/threads --out <work>/catalog`
-2. `data_engineering/hubspot/explorer/prep_explorer.py --work <work> --out <work>/explorer.json`
+2. `data_engineering/hubspot/explorer/prep_explorer.py --work <work> --out <work>/explorer.json [--labels <OneDrive>/work/full_run]`
+   - `--labels` adds the thread labels from the full LLM run. Leave it out to build the page without them.
 3. `.claude/skills/cs-dashboard/scripts/build_dashboard.py --template data_engineering/hubspot/explorer/explorer_template.html --data <work>/explorer.json --out "<OneDrive>/Data Engineering/Hubspot email analysis/{date}_Client_Thread_Explorer.html"`
 4. `.claude/skills/cs-dashboard/scripts/check_page.py <built.html>` must print `errors: []` for every page.
 5. `data_engineering/hubspot/explorer/verify_explorer.py <work>/explorer.json` prints the Overview numbers. Check that they match the page.
+
+## LLM labels beside the thread
+
+`--labels <full_run>` reads every `out/bNNN.jsonl` directly, so the page has every batch labelled so far, with no `merge` needed. It also adds the rule-based churn risk (`thread_sample.churn_risk()`).
+
+- **Thread view:** the **Show labels** button in the conversation header splits the card in two. The conversation is on the left, and the labels panel is on the right:
+  - summary, then churn risk with what it means
+  - topic, subtopic, stage, outcome, sentiment, nature, confidence
+  - each signal with its evidence quote
+  - reduce reason and staff involved
+  - the raw JSON as the model wrote it
+- **Highlighting:** evidence quotes are highlighted in the messages. A quote that falls outside the trimmed message text is marked in the panel.
+- **Persistence:** the toggle stays on when you switch threads.
+- **Message text:**
+  - Labelled threads embed `TEXT_LABELLED` (600) characters per message.
+  - Messages of labelled threads with no complaint ship gzip + base64 and are unpacked in the browser on load (`DecompressionStream`). This needs a current Chrome, Edge, Firefox or Safari.
+- **What the panel shows vs what the model read:** the labels come from the digest the model read (`batches/`). The left side shows the pipeline messages, which are the same messages, trimmed differently.
+- **Size:** the build on 2026-12-07 with 10,305 labelled threads is 32 MB. Expect about 45 MB once all 443 batches are labelled.
+- **`--scrub`:** also scrubs the summary, evidence and staff names, and the leak check covers them.
 
 ## Scrubbed view
 
@@ -54,7 +74,7 @@ Run these from the repo root with `.venv/Scripts/python.exe`. `<work>` is a scra
 - **Left in by decision (2026-12-03):** first names.
 - **Mapping:** placeholders map back to people only through the local `people.parquet`, which is never embedded in the page.
 
-Current build (2026-12-04), using `--work <OneDrive>/work/pipeline --cmp <OneDrive>/work/complaints_llm`: 2,069 complaints (153 raised by staff), 18,019 threads, 23,070 messages with text. The Complaints page can filter by who raised a complaint.
+Current build (2026-12-07), using `--work <OneDrive>/work/pipeline --cmp <OneDrive>/work/complaints_llm --labels <OneDrive>/work/full_run`: 2,069 complaints (153 raised by staff), 19,100 threads, 10,305 of them with LLM labels (batches b000–b228). 32 MB. The Complaints page can filter by who raised a complaint.
 
 ## Settings
 

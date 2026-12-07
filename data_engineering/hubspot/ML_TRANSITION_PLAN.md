@@ -28,10 +28,51 @@ The ~19,900 LLM-labelled threads from the full run are the training set. The hum
 
 The screen-then-confirm pattern for rare signals is the same one `complaints.py` already uses: a keyword net, then an LLM confirms.
 
+## Early baseline (2026-12-07, before the run finished)
+
+`offload_baseline.py <full_run>`: TF-IDF on subject and text, logistic regression per label, trained on the 10,305 threads labelled so far (906 clients). It's tested on 2,077 threads from held-out clients (20%, split by client). These are agreement figures with the LLM, not accuracy against people: they measure how much of the LLM's work a classifier could take over.
+
+**Multi-class labels.** "Kept" is the share of threads the classifier can label itself, taking its most confident first, while still agreeing with the LLM 90% (or 95%) of the time.
+
+| Label | Classes | Agreement | Kept at 90% | Kept at 95% |
+|---|---|---|---|---|
+| `nature` | 6 | 86% | 92% | 76% |
+| `topic` | 14 | 79% | 76% | 61% |
+| `stage` | 7 | 74% | 49% | 27% |
+| `client_sentiment` | 4 | 68% | 24% | 8% |
+| `subtopic` | 71 | 61% | 22% | 14% |
+| `outcome` | 6 | 52% | 1% | 1% |
+
+**Signals as a screen.** "Cleared" is the share of threads the classifier can mark "no signal" while still catching 95% of the threads the LLM flagged.
+
+| Signal | LLM rate | AUC | Cleared |
+|---|---|---|---|
+| `payment_problem` | 5.0% | 0.99 | 92% |
+| `replacement_staff` | 3.7% | 0.95 | 82% |
+| `staff_attendance_issue` | 4.5% | 0.96 | 81% |
+| `staff_performance_issue` | 5.1% | 0.96 | 80% |
+| `add_staff` | 5.3% | 0.93 | 70% |
+| `reduce_staff` | 4.3% | 0.95 | 67% |
+| `complaint` | 12.8% | 0.91 | 59% |
+| `competitor_or_insourcing` | 0.9% | 0.87 | 60% |
+| `escalation_to_management` | 1.4% | 0.88 | 43% |
+
+Each churn signal can be screened well on its own, but the misses add up: a thread is cleared of **all** churn signals only 22% of the time. So the LLM still reads most threads unless the screen gets stronger.
+
+**What it means:**
+- `nature` and `topic` can move to a classifier now. `stage` and the frequent signals can be partly offloaded.
+- `outcome`, `client_sentiment` and `subtopic` stay with the LLM until Phase 2 adds structural features and embeddings. Most of `outcome` depends on message order and who is waiting, which TF-IDF can't see.
+- Averaged over the six labels, a classifier could take 44% of the label decisions at 90% agreement. The real gain comes from a slim LLM brief for the threads that still need the LLM (Phase 3).
+
+**A complaint-only pipeline** (asked 2026-12-07) works as a cascade:
+1. A weak, high-recall complaint classifier as the wide net (clears ~59% of threads at 95% recall, ~33% at 99%).
+2. **A confirm step**, by the LLM or a stronger classifier, on what the net passes. The net's precision is low, so without this the topic and sentiment steps run on many threads that aren't complaints.
+3. Focused classifiers for topic and sentiment on the confirmed complaints. Topic is ready; sentiment on complaints is mostly negative, so it's the severity that matters there and it needs checking against people.
+
 ## Phase 0: close out the LLM run
 
 1. Finish the remaining waves. Run `full_run.py status` until it shows 443 done and 0 invalid.
-2. Run an evidence-verbatim check across all `out/` files. `status` does not test it, and a few agents edited quotes after their own check.
+2. Run `evidence_check.py <full_run>` across all `out/` files. `status` does not test it, and a few agents edited quotes after their own check. Known miss so far: b192 th 23775.
 3. Run `thread_sample.py merge --out <full_run>` to write `labels.parquet`.
 4. Freeze it as **dataset v1**: copy it to `work/datasets/labels_v1.parquet`, recording the brief version (v2.1, with the competitor wording change at b050), the batch range, and the counts per label.
 5. Human validation:
@@ -138,4 +179,4 @@ These came up repeatedly in agent reports during the run:
 | 4: production pipeline | 1–2 weeks | 3, plus decision 1 |
 | 5: monitoring | 2–3 days, then ongoing | 4 |
 
-Phases 1–2 can start on the ~10,300 threads labelled so far, to get early numbers, and be re-run on the full set once Phase 0 is done.
+Phases 1–2 can start on the ~10,300 threads labelled so far, to get early numbers, and be re-run on the full set once Phase 0 is done. The early baseline above is the first of those numbers.
