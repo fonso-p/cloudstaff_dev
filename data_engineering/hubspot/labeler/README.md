@@ -1,0 +1,80 @@
+# HubSpot labeller
+
+A local page for hand-labelling the HubSpot email analysis datasets. It runs on this computer only (127.0.0.1), so no email text leaves it.
+
+## Start it
+
+Double-click `Label HubSpot data.cmd`. If you prefer the command line, run `python data_engineering/hubspot/labeler/labeler.py` from the repo root.
+
+- The page opens in your browser. Keep the black window open while you label, and close it when you're done.
+- Starting it again while it's already running just opens the page.
+
+## What it labels
+
+| Dataset | Workbook (OneDrive `Hubspot email analysis/`) | Score with |
+|---|---|---|
+| Client complaints | `Client complaints - validation sample.xlsx` | `complaints.py score --work <complaints_llm> --human <xlsx>` |
+| Staff mentions | `Staff mentions - validation sample.xlsx` | No script yet. Precision is the share of `y` among linked rows. |
+| Thread labels | `Thread labels - validation sample.xlsx` | `validate.py score` |
+| Unmatched client domains | `Hubspot gaps readout.xlsx`, sheet `unmatched_domains` | `clients.py` reads `confirm_shortcode`. Then re-run the pipeline steps. |
+| Competitor flags (and any other thread review) | `Thread review - <name>.xlsx` | Read the review columns |
+
+If a workbook doesn't exist yet, the home page shows the command that creates it.
+
+## Using it
+
+- **Answer with the keyboard.** Each answer shows its key, and the keys apply to the question with the blue outline.
+  - Tab moves to the next question.
+  - Backspace clears the outlined question's answer.
+  - Enter or → goes to the next row, and ← goes back.
+  - Shift+S skips a row. Skipped rows wait under the "Skipped" filter.
+- **Signals in Thread labels:** tick the signals the thread shows (keys 1–9), then press Enter. Every unticked signal is saved as N. Press 0 for "none of these".
+- **Shortcodes in Unmatched domains:**
+  - Type a shortcode or a client name. The list suggests matches from MyStaff.
+  - Enter on an empty box takes the name-match suggestion.
+  - `x` means not a client.
+- **Show the whole thread** (button, or key T): every message of the thread, untrimmed, oldest first, from `work/pipeline/signals/message_signals.parquet`. Each message shows only its own new words, without the quoted history.
+  - The message being judged is highlighted, and the page scrolls to it. For staff mentions, the name is also marked in yellow wherever it appears.
+  - The thread stays open as you move through rows. Press T again to hide it.
+  - It's available on every dataset except domains.
+- **The filter** (To do / All / Done / Skipped, plus stratum for Staff mentions) sets which rows Next moves through.
+- **The squares under the top bar** show every row: green is done, amber is skipped. Click a square to jump to that row.
+- **⚙ settings:**
+  - Jump to the next row as soon as a row is complete.
+  - Show the model's answer after you finish a row. This is off by default, which keeps the review blind.
+
+## Where labels are kept, and how it stays up to date
+
+Every answer is saved the moment you give it:
+- in `Hubspot email analysis/labels/<dataset>.json`, the source of truth;
+- in a flat `<dataset>.csv` beside it;
+- in a daily backup under `labels/backup/`.
+
+A few seconds after each save, the labels are also copied into the workbook's own label columns, so the scoring scripts work as before.
+
+- **Excel open:** if a workbook is open in Excel, the copy waits. The page says "close Excel to copy in", and the copy happens once the workbook is closed, or the next time the tool starts.
+- **Edits in Excel:** each time you open the tool, it re-reads every workbook. A label typed into the workbook in Excel is picked up.
+- **Rebuilt workbooks:** rows are matched on their key (`id`, `thread_id`+`mkey`, `th`, `email_domain`). A rebuilt workbook gets its labels back. New rows show up as to do. Labels for rows that left the sheet are kept.
+
+`python labeler.py status` prints progress per dataset and copies any waiting labels into the workbooks.
+
+## Adding more data
+
+- **More rows in an existing dataset:** rebuild or extend the workbook with its own script. Labels follow their keys.
+- **A set of full-run threads to review**, for example the competitor flags:
+
+  ```
+  python data_engineering/hubspot/labeler/labeler.py make-threads --name "Competitor flags" --signal competitor_or_insourcing --threads 22129 133535 ...
+  ```
+
+  This writes `Thread review - <name>.xlsx` with the thread text and the LLM's evidence. Run it again with more ids to add threads to the same file. `--from-csv` takes a CSV with a `th` column, and `--signal` can be repeated.
+- **A new kind of dataset:** add a builder to `datasets.py`. Or give any workbook in the folder a hidden `_labeler` sheet holding a JSON spec in A1, and the tool picks it up. ↻ "Look for new data" on the home page rescans the folder. The spec format is documented at the top of `datasets.py`.
+
+## Files
+
+- `labeler.py`: the server and the command line.
+- `store.py`: the label store, and merging and copying labels into Excel.
+- `datasets.py`: the dataset specs.
+- `app.html`: the page.
+
+To try the tool on copies, set `LABELER_HUB` to a folder with copies of the workbooks.

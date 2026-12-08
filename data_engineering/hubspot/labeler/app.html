@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>HubSpot labelling</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%232457d6'/><path d='M4 8.5l2.5 2.5L12 5.5' stroke='white' stroke-width='2' fill='none'/></svg>">
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #fff; --ink: #1d2433; --muted: #6b7385; --line: #e3e6ec;
+    --accent: #2457d6; --accent-soft: #e8eefc; --done: #1f9d55; --done-soft: #e3f5ea;
+    --skip: #c27803; --skip-soft: #fdf3dc; --todo: #cfd5df; --bad: #c53030; --bad-soft: #fde8e8;
+    --client: #2457d6; --cs: #0f8a7e; --staff: #8b46c1;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--ink); background: var(--bg); }
+  button { font: inherit; cursor: pointer; }
+  code { font: 12.5px Consolas, monospace; background: #eef0f4; padding: 2px 5px; border-radius: 4px; word-break: break-all; }
+  .muted { color: var(--muted); }
+  kbd { display: inline-block; min-width: 20px; padding: 0 5px; font: 600 11.5px Consolas, monospace; text-align: center;
+        color: var(--muted); background: #fff; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; }
+
+  /* ---------- home ---------- */
+  .home { max-width: 1060px; margin: 0 auto; padding: 32px 24px 60px; }
+  .home h1 { margin: 0 0 4px; font-size: 26px; }
+  .home .lead { margin: 0 0 24px; color: var(--muted); }
+  .home-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 18px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { margin: 0; font-size: 17px; }
+  .card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+  .card .file { font-size: 12px; color: var(--muted); }
+  .card.missing { background: #fafbfc; }
+  .card .grow { flex: 1; }
+  .bar { height: 8px; background: var(--todo); border-radius: 4px; overflow: hidden; display: flex; }
+  .bar i { display: block; height: 100%; }
+  .bar .d { background: var(--done); } .bar .s { background: var(--skip); }
+  .counts { font-size: 13px; }
+  .counts b { font-weight: 600; }
+  .sync { font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--done); flex: none; }
+  .sync.pending .dot { background: var(--accent); } .sync.excel_open .dot { background: var(--skip); }
+  .sync.error .dot { background: var(--bad); } .sync.missing .dot { background: var(--todo); }
+  .btn { border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 7px 14px; color: var(--ink); }
+  .btn:hover { border-color: #c5cbd6; background: #fafbfc; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn.primary:hover { background: #1d48b5; }
+  .btn.small { padding: 4px 10px; font-size: 13px; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .cmd { display: flex; gap: 6px; align-items: flex-start; }
+  .cmd code { flex: 1; }
+  .foot { margin-top: 28px; font-size: 13px; color: var(--muted); }
+
+  /* ---------- labelling ---------- */
+  .top { position: sticky; top: 0; z-index: 5; background: #fff; border-bottom: 1px solid var(--line); }
+  .top-row { display: flex; align-items: center; gap: 14px; padding: 9px 18px; }
+  .top-row .title { font-weight: 600; font-size: 16px; white-space: nowrap; }
+  .top-row .prog { flex: 1; min-width: 140px; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+  .top-row .prog .bar { flex: 1; max-width: 340px; }
+  .top select { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  .map { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 18px 8px; }
+  .map i { width: 9px; height: 9px; border-radius: 2px; background: var(--todo); cursor: pointer; }
+  .map i.done { background: var(--done); } .map i.skipped { background: var(--skip); }
+  .map i.cur { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .map i.out { opacity: .25; }
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) 430px; gap: 20px; padding: 18px; align-items: start; max-width: 1500px; margin: 0 auto; }
+  .content { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .panel { position: sticky; top: 92px; max-height: calc(100vh - 110px); overflow: auto; background: #fff; border: 1px solid var(--line);
+           border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+
+  .c-title { font-size: 21px; font-weight: 600; margin: 0; word-break: break-word; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 12.5px; background: #fff; border: 1px solid var(--line); border-radius: 20px; padding: 2px 10px; }
+  .chip b { font-weight: 600; }
+  .block { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+  .block > .lbl { font-size: 12px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .block.muted-block { background: #fafbfc; }
+  .block.muted-block .txt { color: #4a5266; }
+  .txt { white-space: pre-wrap; word-break: break-word; }
+  .txt .q { color: #8d94a5; }
+  mark { background: #ffe27a; padding: 0 2px; border-radius: 3px; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; font-size: 14px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; font-weight: 600; }
+  .list { margin: 0; padding-left: 18px; }
+  .thread-head { font-size: 13.5px; color: var(--muted); margin-bottom: 4px; white-space: pre-wrap; }
+  .msg { border-left: 3px solid var(--todo); padding: 6px 0 6px 12px; margin: 10px 0; }
+  .msg .who { font-size: 13px; font-weight: 600; }
+  .msg .when { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 8px; }
+  .msg.client { border-color: var(--client); } .msg.client .who { color: var(--client); }
+  .msg.cs { border-color: var(--cs); } .msg.cs .who { color: var(--cs); }
+  .msg.staff { border-color: var(--staff); } .msg.staff .who { color: var(--staff); }
+  .msg.target { background: #fff8db; border-radius: 0 8px 8px 0; padding-right: 10px; }
+  .msg .tag { margin-left: 8px; font-size: 11px; font-weight: 600; color: #8a6100; background: #ffe9a8; padding: 1px 7px; border-radius: 10px; }
+
+  .rowhead { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); }
+  .state { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 20px; background: #eef0f4; color: var(--muted); }
+  .state.done { background: var(--done-soft); color: var(--done); } .state.skipped { background: var(--skip-soft); color: var(--skip); }
+  .field { border: 2px solid transparent; border-radius: 9px; padding: 8px 10px; margin: -10px -12px; }
+  .field.active { border-color: var(--accent); background: #fbfcff; }
+  .field .q { font-weight: 600; margin-bottom: 2px; }
+  .field .help { font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+  .opts-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .opts-list { display: flex; flex-direction: column; gap: 4px; }
+  .opts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .opts-grid .opt { align-items: center; padding: 4px 8px; font-size: 14px; }
+  .sel-help { font-size: 12.5px; color: var(--muted); margin-top: 6px; min-height: 18px; }
+  .opt { display: flex; align-items: flex-start; gap: 8px; text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 6px 10px; color: var(--ink); }
+  .opts-row .opt { align-items: center; }
+  .opt:hover { border-color: #b9c3d6; }
+  .opt.sel { border-color: var(--accent); background: var(--accent-soft); }
+  .opt.sel kbd { color: var(--accent); border-color: #b5c6f0; }
+  .opt.no { color: var(--muted); }
+  .opt .ol { font-weight: 500; }
+  .opt .oh { display: block; font-size: 12px; color: var(--muted); line-height: 1.35; }
+  .flag-actions { display: flex; gap: 6px; margin-top: 6px; }
+  textarea, input[type=text] { width: 100%; font: inherit; font-size: 14px; border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; }
+  textarea { min-height: 56px; resize: vertical; }
+  textarea:focus, input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+  .current { font-size: 14px; margin-bottom: 6px; }
+  .err { color: var(--bad); font-size: 12.5px; min-height: 0; }
+  .stack { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+  .actions { display: flex; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .actions .btn.primary { margin-left: auto; }
+  .keys { font-size: 12px; color: var(--muted); line-height: 1.9; }
+  .reveal { border: 1px dashed #b9c3d6; border-radius: 8px; padding: 10px 12px; font-size: 13.5px; background: #fafbfc; }
+  .reveal h4 { margin: 0 0 6px; font-size: 13px; }
+  .agree { color: var(--done); font-weight: 600; } .differ { color: var(--bad); font-weight: 600; }
+  .alldone { text-align: center; padding: 20px 8px; }
+  .alldone h3 { margin: 0 0 6px; color: var(--done); }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 8px 16px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+  .toast.show { opacity: .95; }
+  .pop { position: absolute; right: 18px; top: 48px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.12); padding: 14px 16px; width: 340px; font-size: 14px; z-index: 10; }
+  .pop label { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+  .hidden { display: none !important; }
+  @media (max-width: 980px) { .split { grid-template-columns: 1fr; } .panel { position: static; max-height: none; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast" class="toast"></div>
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const human = v => String(v).replace(/_/g, " ");
+const api = async (path, body) => {
+  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+};
+function toast(msg, ms = 1800) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), ms);
+}
+
+const S = {
+  view: "home", datasets: [], labelsDir: "", spec: null, rows: [], idx: 0, active: 0,
+  filter: "todo", group: "", summary: null, threads: {}, saving: 0, showThread: false,
+  settings: Object.assign({autoAdvance: false, showModel: false}, JSON.parse(localStorage.getItem("labeller-settings") || "{}")),
+};
+const saveSettings = () => localStorage.setItem("labeller-settings", JSON.stringify(S.settings));
+
+/* ======================================================================= spec helpers */
+const colsOf = f => f.type === "flags" ? f.cols : [f.col];
+const isVisible = (f, vals) => Object.entries(f.when || {}).every(([c, allowed]) => allowed.includes(vals[c] || ""));
+const answered = (f, vals) => colsOf(f).every(c => vals[c]);
+const isDone = vals => S.spec.fields.every(f => !f.required || !isVisible(f, vals) || answered(f, vals));
+const visFields = row => S.spec.fields.filter(f => isVisible(f, row.values));
+const rowState = r => r.done ? "done" : r.skipped ? "skipped" : "todo";
+function optKeys(f) {
+  if (f._keys) return f._keys;
+  const pool = "123456789abcdefghijklmopqrsvwz".split("");   // no t: T shows the thread
+  const used = new Set(f.options.filter(o => o.key).map(o => o.key));
+  let i = 0;
+  f._keys = f.options.map(o => {
+    if (o.key) return o.key;
+    while (used.has(pool[i])) i++;
+    used.add(pool[i]); return pool[i++];
+  });
+  return f._keys;
+}
+function fill(tpl, row) { return esc(tpl).replace(/\{([^}]+)\}/g, (_, c) => esc(row.data[c] ?? "")); }
+function promptOf(f, row) {
+  const alt = f.prompt_alt;
+  return fill(alt && !row.data[alt.if_blank] ? alt.label : f.label, row);
+}
+
+/* ======================================================================= home */
+async function showHome(rescan) {
+  if (pendingRow) await flushSave();
+  S.view = "home";
+  const j = await api("/api/datasets" + (rescan ? "?rescan=1" : ""));
+  S.datasets = j.datasets; S.labelsDir = j.labels_dir;
+  renderHome();
+  if (rescan) toast("Checked the folder for new data");
+}
+function syncLine(d) {
+  const msg = {ok: d.last_copy ? `Saved, and copied into the workbook` : "Saved", pending: "Saved, copying into the workbook…",
+               excel_open: "Saved here. " + (d.sync_msg || "Close the workbook in Excel to copy the labels in"),
+               error: d.sync_msg, missing: d.sync_msg}[d.sync] || d.sync_msg;
+  return `<div class="sync ${d.sync}"><span class="dot"></span><span>${esc(msg)}</span></div>`;
+}
+function progBar(p) {
+  const t = Math.max(p.total, 1);
+  return `<div class="bar"><i class="d" style="width:${100 * p.done / t}%"></i><i class="s" style="width:${100 * p.skipped / t}%"></i></div>`;
+}
+function renderHome() {
+  const cards = S.datasets.map(d => {
+    if (!d.exists) return `<div class="card missing">
+        <h2>${esc(d.title)}</h2><p>${esc(d.description)}</p><div class="grow"></div>
+        <div class="sync missing"><span class="dot"></span><span>Not created yet: <b>${esc(d.file_name)}</b></span></div>
+        <div class="cmd"><code>${esc(d.make || "")}</code><button class="btn small" data-copy="${esc(d.make || "")}">Copy</button></div></div>`;
+    const all = d.total && d.done === d.total;
+    const verb = all ? "Review" : d.done || d.skipped ? "Continue" : "Start";
+    return `<div class="card">
+        <h2>${esc(d.title)}</h2><p>${esc(d.description)}</p><div class="grow"></div>
+        ${progBar(d)}
+        <div class="counts"><b>${d.done}</b> of ${d.total} done${d.skipped ? ` · <b>${d.skipped}</b> skipped` : ""} · <b>${d.todo}</b> to do
+          ${d.orphans ? `<br><span class="muted">${d.orphans} saved labels belong to rows no longer in the sheet (kept)</span>` : ""}</div>
+        ${syncLine(d)}
+        <div class="file">${esc(d.file_name)}</div>
+        ${all && d.score ? `<div class="cmd"><code>${esc(d.score)}</code><button class="btn small" data-copy="${esc(d.score)}">Copy</button></div>` : ""}
+        <div><button class="btn primary" data-open="${esc(d.id)}">${verb} →</button></div></div>`;
+  }).join("");
+  $("#app").innerHTML = `<div class="home">
+      <div class="home-top"><div><h1>HubSpot labelling</h1>
+        <p class="lead">Pick a dataset. Every answer is saved as you click, and copied into the dataset's workbook so the scoring scripts can read it.</p></div>
+        <button class="btn" id="rescan">↻ Look for new data</button></div>
+      <div class="cards">${cards}</div>
+      <p class="foot">Labels are kept in <code>${esc(S.labelsDir)}</code> (one JSON and one CSV per dataset, with a daily backup).
+        Opening the tool re-reads each workbook: rows added to a sheet show up as to do, and anything you typed into the workbook in Excel is picked up.
+        To add a set of threads to review: <code>python data_engineering/hubspot/labeler/labeler.py make-threads --help</code>.</p></div>`;
+  $("#rescan").onclick = () => showHome(true);
+  document.querySelectorAll("[data-open]").forEach(b => b.onclick = () => { location.hash = "#/ds/" + b.dataset.open; });
+  document.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => { navigator.clipboard.writeText(b.dataset.copy); toast("Copied"); });
+}
+
+/* ======================================================================= dataset view */
+async function openDataset(id, key) {
+  const j = await api("/api/dataset?id=" + encodeURIComponent(id));
+  S.view = "ds"; S.spec = j.spec; S.rows = j.rows; S.summary = j.summary; S.threads = {};
+  S.filter = "todo"; S.group = ""; S.showThread = false;
+  const k = key ? S.rows.findIndex(r => r.key === key) : -1;
+  const firstTodo = S.rows.findIndex(r => rowState(r) === "todo");
+  S.idx = k >= 0 ? k : firstTodo >= 0 ? firstTodo : 0;
+  if (firstTodo < 0) S.filter = "all";
+  renderShell();
+  openRow(S.idx);
+}
+function inFilter(r) {
+  if (S.group && r.data[S.spec.group_col] !== S.group) return false;
+  return S.filter === "all" || rowState(r) === S.filter;
+}
+function renderShell() {
+  const sp = S.spec;
+  const groups = sp.group_col ? [...new Set(S.rows.map(r => r.data[sp.group_col]).filter(Boolean))].sort() : [];
+  const codeField = sp.fields.find(f => f.type === "code");
+  $("#app").innerHTML = `
+    <div class="top">
+      <div class="top-row">
+        <button class="btn small" id="back">← All datasets</button>
+        <span class="title">${esc(sp.title)}</span>
+        <div class="prog" id="prog"></div>
+        <select id="filter" title="Which rows Next and Prev move through">
+          <option value="todo">To do</option><option value="all">All rows</option>
+          <option value="done">Done</option><option value="skipped">Skipped</option></select>
+        ${groups.length ? `<select id="group"><option value="">Every ${esc(human(sp.group_col))}</option>${groups.map(g => `<option>${esc(g)}</option>`).join("")}</select>` : ""}
+        <span id="sync"></span>
+        <button class="btn small" id="gear" title="Settings">⚙</button>
+      </div>
+      <div class="map" id="map"></div>
+      <div class="pop hidden" id="settings">
+        <label><input type="checkbox" id="s-auto"> <span>Go to the next row as soon as a row is complete</span></label>
+        ${sp.reveal ? `<label><input type="checkbox" id="s-model"> <span>Show the model's answer after I finish a row<br><span class="muted" style="font-size:12.5px">Off keeps the review blind. Seeing the model's answers can sway the next rows.</span></span></label>` : ""}
+      </div>
+    </div>
+    <div class="split"><section class="content" id="content"></section><aside class="panel" id="panel"></aside></div>
+    ${codeField ? `<datalist id="dl-codes">${codeField.options.map(o => `<option value="${esc(o.value)}" label="${esc(o.label || "")}">`).join("")}</datalist>` : ""}`;
+  $("#back").onclick = () => { location.hash = "#/"; };
+  $("#filter").value = S.filter;
+  $("#filter").onchange = e => { S.filter = e.target.value; e.target.blur(); jumpIntoFilter(); };
+  if ($("#group")) $("#group").onchange = e => { S.group = e.target.value; e.target.blur(); jumpIntoFilter(); };
+  $("#gear").onclick = () => $("#settings").classList.toggle("hidden");
+  $("#s-auto").checked = S.settings.autoAdvance;
+  $("#s-auto").onchange = e => { S.settings.autoAdvance = e.target.checked; saveSettings(); };
+  if ($("#s-model")) {
+    $("#s-model").checked = S.settings.showModel;
+    $("#s-model").onchange = e => { S.settings.showModel = e.target.checked; saveSettings(); renderPanel(); };
+  }
+  $("#map").onclick = e => { const i = e.target.dataset.i; if (i !== undefined) openRow(+i); };
+  renderTop();
+}
+function jumpIntoFilter() {
+  const r = S.rows[S.idx];
+  if (!inFilter(r)) {
+    const i = S.rows.findIndex(inFilter);
+    if (i >= 0) return openRow(i);
+  }
+  renderTop(); renderPanel();
+}
+function renderTop() {
+  const p = {total: S.rows.length, done: S.rows.filter(r => r.done).length, skipped: S.rows.filter(r => !r.done && r.skipped).length};
+  $("#prog").innerHTML = `${progBar(p)}<span><b>${p.done}</b> / ${p.total} done${p.skipped ? ` · ${p.skipped} skipped` : ""}</span>`;
+  $("#map").innerHTML = S.rows.map((r, i) =>
+    `<i data-i="${i}" class="${rowState(r)}${i === S.idx ? " cur" : ""}${inFilter(r) || i === S.idx ? "" : " out"}" title="Row ${i + 1}: ${rowState(r)}"></i>`).join("");
+  renderSync();
+}
+function renderSync() {
+  const el = $("#sync"); if (!el || !S.summary) return;
+  const d = S.summary;
+  const text = S.saving ? "Saving…" : {ok: "Saved ✓", pending: "Saved · copying to Excel…", excel_open: "Saved · close Excel to copy in",
+                                      error: "Saved · Excel copy failed", missing: ""}[d.sync] ?? "Saved";
+  el.innerHTML = `<span class="sync ${S.saving ? "pending" : d.sync}" title="${esc(d.sync_msg || "")}"><span class="dot"></span>${esc(text)}</span>`;
+}
+
+/* ---------------------------------------------------------------- content */
+function hl(text, term) {
+  let h = esc(text);
+  h = h.split("\n").map(l => /^\s*&gt;/.test(l) ? `<span class="q">${l}</span>` : l).join("\n");
+  if (term && term.length > 1) {
+    const re = new RegExp("(" + esc(term).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi");
+    h = h.replace(/(<[^>]*>)|([^<]+)/g, (m, tag, txt) => tag || txt.replace(re, "<mark>$1</mark>"));
+  }
+  return h;
+}
+function threadHtml(txt, term) {
+  const lines = String(txt || "").split("\n");
+  const head = []; let i = 0;
+  while (i < lines.length && lines[i].trim() !== "") head.push(lines[i++]);
+  const msgs = []; let cur = null;
+  const re = /^\[((?:\d|\()[^\]]*)\] (.+)$/;
+  for (; i < lines.length; i++) {
+    const m = lines[i].match(re);
+    if (m) { cur = {when: m[1], from: m[2], text: []}; msgs.push(cur); }
+    else { if (!cur) { cur = {when: "", from: "", text: []}; msgs.push(cur); } cur.text.push(lines[i]); }
+  }
+  const who = f => { const l = f.toLowerCase(); return l.includes("cloudstaff staff") ? "staff" : l.startsWith("client") ? "client" : l.startsWith("cloudstaff") ? "cs" : ""; };
+  return `<div class="thread-head">${hl(head.join("\n"), term)}</div>` + msgs.map(m => {
+    const t = m.text.join("\n").trim();
+    if (!t && !m.from) return "";
+    const target = m.from.startsWith("▶ ");
+    const from = target ? m.from.slice(2) : m.from;
+    return `<div class="msg ${who(from)}${target ? " target" : ""}">${from ? `<div class="who">${esc(from)}<span class="when">${esc(m.when)}</span>${target ? `<span class="tag">being judged</span>` : ""}</div>` : ""}<div class="txt">${hl(t, term)}</div></div>`;
+  }).join("");
+}
+function renderContent() {
+  const row = S.rows[S.idx], d = row.data;
+  const out = S.spec.show.map(b => {
+    const v = d[b.col] ?? "";
+    switch (b.kind) {
+      case "title": return v ? `<h2 class="c-title">${esc(v)}</h2>` : "";
+      case "meta": return `<div class="meta">${b.cols.filter(([c]) => d[c]).map(([c, l]) => `<span class="chip">${esc(l)}: <b>${esc(d[c])}</b></span>`).join("")}</div>`;
+      case "text": return v ? `<div class="block${b.muted ? " muted-block" : ""}"><div class="lbl">${esc(b.label || b.col)}</div><div class="txt">${hl(v, b.highlight && d[b.highlight])}</div></div>` : "";
+      case "list": { const items = v.split(b.sep || ";").map(s => s.trim()).filter(Boolean);
+        return items.length ? `<div class="block"><div class="lbl">${esc(b.label || b.col)}</div><ul class="list">${items.map(s => `<li>${esc(s)}</li>`).join("")}</ul></div>` : ""; }
+      case "kv": return `<div class="block"><div class="lbl">${esc(b.label || "")}</div><dl class="kv">${b.cols.map(([c, l]) => `<dt>${esc(l)}</dt><dd>${esc(d[c] || "—")}</dd>`).join("")}</dl></div>`;
+      case "thread": return `<div class="block"><div class="lbl">Thread</div>${threadHtml(v, b.highlight && d[b.highlight])}</div>`;
+      default: return "";
+    }
+  }).join("");
+  const tc = S.spec.thread_col, th = tc && d[tc];
+  const titleCol = S.spec.thread_highlight;
+  let thread = "";
+  if (th) {
+    const t = S.threads[th + "|" + (d[S.spec.mark_col] || "")];
+    thread = !S.showThread ? `<div><button class="btn" id="toggle-thread">Show the whole thread <kbd>T</kbd></button></div>`
+      : t === undefined || t === "loading" ? `<div class="block muted-block"><span class="muted">Loading the thread… (the first one takes a few seconds)</span></div>`
+      : t === null ? `<div class="block muted-block"><span class="muted">Thread ${esc(th)} has no messages in the pipeline data.</span>
+          <button class="btn small" id="toggle-thread">Hide <kbd>T</kbd></button></div>`
+      : `<div class="block" id="whole-thread"><div class="lbl" style="display:flex;justify-content:space-between;align-items:center">
+          <span>Whole thread ${esc(th)}${d[S.spec.mark_col] ? " · the highlighted message is the one being judged" : ""}</span>
+          <button class="btn small" id="toggle-thread">Hide <kbd>T</kbd></button></div>${threadHtml(t, titleCol && d[titleCol])}</div>`;
+  }
+  $("#content").innerHTML = out + thread;
+  const tt = $("#toggle-thread");
+  if (tt) tt.onclick = () => { tt.blur(); toggleThread(); };
+  if (S.showThread && th) loadThread(th, d[S.spec.mark_col] || "");
+}
+function toggleThread() {
+  if (!S.spec.thread_col || !S.rows[S.idx].data[S.spec.thread_col]) return toast("This row has no thread to show");
+  S.showThread = !S.showThread;
+  renderContent();
+  if (S.showThread) { const el = $("#whole-thread .msg.target") || $("#whole-thread") || $("#content .muted-block:last-child"); if (el) el.scrollIntoView({block: "center", behavior: "smooth"}); }
+  else window.scrollTo(0, 0);
+}
+async function loadThread(th, mark) {
+  const k = th + "|" + mark;
+  if (S.threads[k] !== undefined) return;
+  S.threads[k] = "loading";
+  try { S.threads[k] = (await api(`/api/thread?th=${encodeURIComponent(th)}&mark=${encodeURIComponent(mark)}`)).text; }
+  catch (e) { delete S.threads[k]; S.showThread = false; toast("Couldn't load the thread: " + e.message, 4000); }
+  const d = S.rows[S.idx].data;
+  if (d[S.spec.thread_col] === th) {
+    renderContent();
+    const el = $("#whole-thread .msg.target") || $("#whole-thread");
+    if (el && S.showThread) el.scrollIntoView({block: "center", behavior: "smooth"});
+  }
+}
+
+/* ---------------------------------------------------------------- panel */
+function fieldHtml(f, fi, row, active) {
+  const v = row.values;
+  const cls = `field${active ? " active" : ""}`;
+  const help = f.help ? `<div class="help">${esc(f.help)}</div>` : "";
+  if (f.type === "choice") {
+    const keys = optKeys(f), hasHelp = f.options.some(o => o.help), grid = f.options.length > 6;
+    const layout = grid ? "opts-grid" : hasHelp ? "opts-list" : "opts-row";
+    const sel = f.options.find(o => o.value === v[f.col]);
+    const selHelp = grid && hasHelp ? `<div class="sel-help">${sel && sel.help ? `<b>${esc(sel.label || human(sel.value))}</b>: ${esc(sel.help)}` : "Hover an answer to see what it means."}</div>` : "";
+    return `<div class="${cls}" data-fi="${fi}"><div class="q">${promptOf(f, row)}</div>${help}
+      <div class="${layout}">${f.options.map((o, i) =>
+        `<button class="opt${v[f.col] === o.value ? " sel" : ""}" data-fi="${fi}" data-val="${esc(o.value)}" title="${esc(o.help || "")}"><kbd>${esc(keys[i])}</kbd>
+          <span><span class="ol">${esc(o.label || human(o.value))}</span>${o.help && !grid ? `<span class="oh">${esc(o.help)}</span>` : ""}</span></button>`).join("")}</div>${selHelp}</div>`;
+  }
+  if (f.type === "flags") {
+    const set = answered(f, v);
+    return `<div class="${cls}" data-fi="${fi}"><div class="q">${esc(f.label)}</div>
+      <div class="help">${set ? "Saved. Unticked ones are N." : "Tick what the thread shows, then Enter: unticked ones are saved as N."}</div>
+      <div class="opts-list">${f.options.map((o, i) => {
+        const val = v[o.value] || "";
+        return `<button class="opt${val === "Y" ? " sel" : val === "N" ? " no" : ""}" data-fi="${fi}" data-flag="${esc(o.value)}"><kbd>${i + 1}</kbd>
+          <span><span class="ol">${val === "Y" ? "☑" : "☐"} ${esc(o.label || human(o.value))}</span>${o.help ? `<span class="oh">${esc(o.help)}</span>` : ""}</span></button>`;
+      }).join("")}</div>
+      <div class="flag-actions"><button class="btn small" data-fi="${fi}" data-flags="rest">Done: the rest are N <kbd>Enter</kbd></button>
+        <button class="btn small" data-fi="${fi}" data-flags="none">None of these <kbd>0</kbd></button></div></div>`;
+  }
+  if (f.type === "text") {
+    return `<div class="${cls}" data-fi="${fi}"><div class="q">${esc(f.label)}</div>
+      <textarea data-fi="${fi}" placeholder="Type here. Esc to leave the box, Ctrl+Enter for the next row">${esc(v[f.col] || "")}</textarea></div>`;
+  }
+  if (f.type === "code") {
+    const cur = v[f.col], opt = codeLookup(f, cur);
+    const sug = row.data[f.suggest_col], sugName = row.data[f.suggest_label_col];
+    return `<div class="${cls}" data-fi="${fi}"><div class="q">${esc(f.label)}</div>
+      <div class="current">${cur ? `Saved: <b>${esc(cur)}</b> ${opt && opt.label ? "— " + esc(opt.label) : ""}` : `<span class="muted">Not answered yet</span>`}</div>
+      <input type="text" data-fi="${fi}" list="dl-codes" autocomplete="off" placeholder="Shortcode or client name, then Enter (x = not a client)">
+      <div class="err" id="code-err"></div>
+      <div class="stack">
+        ${sug ? `<button class="btn small" data-fi="${fi}" data-code="${esc(sug)}">Use the suggestion: <b>${esc(sug)}</b> ${sugName ? "— " + esc(sugName) : ""} <span class="muted">(Enter on an empty box)</span></button>` : ""}
+        ${(f.special || []).map(s => `<button class="btn small" data-fi="${fi}" data-code="${esc(s.value)}">${esc(s.label)}</button>`).join("")}
+        ${cur ? `<button class="btn small" data-fi="${fi}" data-code="">Clear the answer</button>` : ""}
+      </div></div>`;
+  }
+  return "";
+}
+function codeLookup(f, typed) {
+  if (!typed) return null;
+  const t = typed.trim().toUpperCase();
+  if (t === "X") return (f.special || [])[0] || null;
+  if (!f._map) { f._map = new Map(); [...(f.special || []), ...f.options].forEach(o => f._map.set(String(o.value).toUpperCase(), o)); }
+  if (!f.options.length) return {value: t};
+  return f._map.get(t) || null;
+}
+function revealHtml(row) {
+  if (!S.spec.reveal || !S.settings.showModel || !row.done) return "";
+  const d = row.data, v = row.values;
+  const cmp = (S.spec.compare || []).filter(c => v[c.col]).map(c => {
+    const m = d[c.model] || "";
+    let agree, shown;
+    if (c.kind === "contains") {
+      const has = m.split(/[;,]\s*/).map(s => s.trim()).includes(c.col);
+      agree = (v[c.col].toUpperCase() === "Y") === has; shown = has ? "Y" : "N";
+    } else { agree = v[c.col].toLowerCase() === m.toLowerCase(); shown = m || "—"; }
+    return `<div>${esc(human(c.col.replace(/ \(.*\)$/, "").replace(/^human_/, "")))}: you <b>${esc(v[c.col])}</b> · model <b>${esc(shown)}</b>
+      <span class="${agree ? "agree" : "differ"}">${agree ? "✓" : "✗"}</span></div>`;
+  }).join("");
+  const extra = S.spec.reveal.filter(c => !(S.spec.compare || []).some(x => x.model === c) && d[c])
+    .map(c => `<div class="muted">${esc(human(c.replace(/^model[:_]/, "")))}: ${esc(d[c])}</div>`).join("");
+  return `<div class="reveal"><h4>The model's answer</h4>${cmp}${extra}</div>`;
+}
+function renderPanel() {
+  const row = S.rows[S.idx];
+  const fields = visFields(row);
+  S.active = Math.min(S.active, fields.length - 1);
+  const pos = S.rows.filter((r, i) => inFilter(r) || i === S.idx);
+  const left = S.rows.filter(r => rowState(r) === "todo").length;
+  const st = rowState(row);
+  $("#panel").innerHTML = `
+    <div class="rowhead"><span>Row ${S.idx + 1} of ${S.rows.length}</span><span class="state ${st}">${{done: "Done ✓", skipped: "Skipped", todo: "To do"}[st]}</span></div>
+    ${fields.map(f => fieldHtml(f, S.spec.fields.indexOf(f), row, fields[S.active] === f)).join("")}
+    ${row.done && !left ? `<div class="alldone"><h3>Every row is done</h3><div class="muted">${S.summary.score ? "Score it with:<br><code>" + esc(S.summary.score) + "</code>" : ""}</div></div>` : ""}
+    ${revealHtml(row)}
+    <div class="actions">
+      <button class="btn" id="prev">← Prev</button>
+      <button class="btn" id="skip">${row.skipped ? "Unskip" : "Skip"}</button>
+      <button class="btn primary" id="next">${row.done ? "Next →" : "Next (not done) →"}</button>
+    </div>
+    <div class="keys">
+      <kbd>key</kbd> on an answer picks it · <kbd>Tab</kbd> next question · <kbd>⌫</kbd> clear it<br>
+      <kbd>Enter</kbd> / <kbd>→</kbd> next row · <kbd>←</kbd> previous · <kbd>Shift</kbd>+<kbd>S</kbd> skip · <kbd>Space</kbd> scroll${S.spec.thread_col ? ` · <kbd>T</kbd> whole thread` : ""}<br>
+      Next moves through <b>${esc({todo: "rows to do", all: "all rows", done: "done rows", skipped: "skipped rows"}[S.filter])}</b>${S.group ? ` in ${esc(S.group)}` : ""} (${pos.length})
+    </div>`;
+  $("#prev").onclick = () => go(-1);
+  $("#next").onclick = () => go(1);
+  $("#skip").onclick = toggleSkip;
+  const panel = $("#panel");
+  panel.onclick = e => {
+    const b = e.target.closest("button[data-fi]");
+    const fEl = e.target.closest(".field");
+    if (fEl) S.active = visFields(S.rows[S.idx]).indexOf(S.spec.fields[+fEl.dataset.fi]);
+    if (!b) { if (fEl && !e.target.closest("textarea,input")) renderPanel(); return; }
+    const f = S.spec.fields[+b.dataset.fi];
+    if (b.dataset.val !== undefined) pick(f, b.dataset.val);
+    else if (b.dataset.flag !== undefined) toggleFlag(f, b.dataset.flag);
+    else if (b.dataset.flags) finishFlags(f, b.dataset.flags === "none");
+    else if (b.dataset.code !== undefined) setCode(f, b.dataset.code);
+    b.blur();
+  };
+  panel.querySelectorAll("textarea").forEach(t => {
+    t.oninput = () => { const f = S.spec.fields[+t.dataset.fi]; row.values[f.col] = t.value; queueSave(800); };
+    t.onfocus = () => { S.active = visFields(row).indexOf(S.spec.fields[+t.dataset.fi]); markActive(); };
+  });
+  panel.querySelectorAll("input[type=text]").forEach(inp => {
+    const f = S.spec.fields[+inp.dataset.fi];
+    inp.onfocus = () => { S.active = visFields(row).indexOf(f); markActive(); };
+    inp.onkeydown = e => {
+      if (e.key !== "Enter") return;
+      e.preventDefault(); e.stopPropagation();
+      const typed = inp.value.trim();
+      if (!typed) {
+        if (row.values[f.col]) return go(1);
+        if (row.data[f.suggest_col]) return setCode(f, row.data[f.suggest_col]);
+        return;
+      }
+      const o = codeLookup(f, typed);
+      if (!o) { $("#code-err").textContent = `"${typed}" isn't a MyStaff shortcode. Pick one from the list, or x for not a client.`; return; }
+      setCode(f, o.value);
+    };
+  });
+  const af = fields[S.active];
+  const afEl = panel.querySelector(".field.active");
+  if (afEl) afEl.scrollIntoView({block: "nearest"});
+  if (af && af.type === "code") setTimeout(() => { const i = $("#panel input[type=text]"); if (i && document.activeElement.tagName !== "TEXTAREA") i.focus(); }, 0);
+}
+function markActive() {
+  const f = visFields(S.rows[S.idx])[S.active];
+  document.querySelectorAll("#panel .field").forEach(el => el.classList.toggle("active", f && +el.dataset.fi === S.spec.fields.indexOf(f)));
+}
+
+/* ---------------------------------------------------------------- answering */
+function afterAnswer(f) {
+  const row = S.rows[S.idx];
+  for (const g of S.spec.fields) if (!isVisible(g, row.values)) colsOf(g).forEach(c => delete row.values[c]);
+  const wasDone = row.done;
+  row.done = isDone(row.values);
+  const fields = visFields(row);
+  const here = fields.indexOf(f);
+  let next = fields.findIndex((g, i) => i > here && g.required && !answered(g, row.values));
+  if (next < 0) next = fields.findIndex(g => g.required && !answered(g, row.values));
+  if (next >= 0) S.active = next;
+  queueSave(0);
+  renderPanel(); renderTop();
+  if (row.done && !wasDone && S.settings.autoAdvance) setTimeout(() => { if (S.rows[S.idx] === row) go(1); }, 300);
+}
+function pick(f, val) {
+  const row = S.rows[S.idx];
+  row.values[f.col] = val;   // picking it again keeps it; Backspace clears
+  afterAnswer(f);
+}
+function toggleFlag(f, col) {
+  const row = S.rows[S.idx];
+  row.values[col] = row.values[col] === "Y" ? (answered(f, row.values) ? "N" : "") : "Y";
+  if (!row.values[col]) delete row.values[col];
+  S.active = visFields(row).indexOf(f);
+  afterAnswer(f);
+  S.active = visFields(row).indexOf(f);  // stay on the flags until Enter
+  renderPanel();
+}
+function finishFlags(f, none) {
+  const row = S.rows[S.idx];
+  f.cols.forEach(c => { if (none || row.values[c] !== "Y") row.values[c] = "N"; });
+  afterAnswer(f);
+}
+function setCode(f, val) {
+  const row = S.rows[S.idx];
+  if (val) row.values[f.col] = val; else delete row.values[f.col];
+  afterAnswer(f);
+  if (val) toast(`Saved ${val}`);
+}
+function clearField(f) {
+  const row = S.rows[S.idx];
+  colsOf(f).forEach(c => delete row.values[c]);
+  afterAnswer(f);
+}
+function toggleSkip() {
+  const row = S.rows[S.idx];
+  row.skipped = !row.skipped;
+  queueSave(0);
+  if (row.skipped) { toast("Skipped: it stays under 'Skipped' to come back to"); go(1); }
+  else { renderPanel(); renderTop(); }
+}
+
+/* ---------------------------------------------------------------- saving */
+let saveTimer = null, pendingRow = null;
+function queueSave(delay) {
+  const row = S.rows[S.idx];
+  if (pendingRow && pendingRow !== row) flushSave();
+  pendingRow = row;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushSave, delay);
+}
+async function flushSave() {
+  clearTimeout(saveTimer);
+  const row = pendingRow; pendingRow = null;
+  if (!row) return;
+  S.saving++; renderSync();
+  try {
+    const j = await api("/api/label", {id: S.spec.id, key: row.key, values: row.values, skipped: row.skipped});
+    row.done = j.row.done; S.summary = j.summary;
+  } catch (e) {
+    toast("Not saved: " + e.message + ". Is the labeller window still open?", 6000);
+  } finally { S.saving--; if (S.view === "ds") renderSync(); }
+}
+
+/* ---------------------------------------------------------------- moving */
+function openRow(i) {
+  if (pendingRow) flushSave();
+  S.idx = Math.max(0, Math.min(S.rows.length - 1, i));
+  const row = S.rows[S.idx];
+  const fields = visFields(row);
+  const first = fields.findIndex(f => f.required && !answered(f, row.values));
+  S.active = first >= 0 ? first : 0;
+  history.replaceState(null, "", "#/ds/" + S.spec.id + "/" + encodeURIComponent(row.key));
+  renderContent(); renderPanel(); renderTop();
+  window.scrollTo(0, 0);
+}
+function go(d) {
+  const list = S.rows.map((r, i) => i).filter(i => inFilter(S.rows[i]) || i === S.idx);
+  const at = list.indexOf(S.idx), to = list[at + d];
+  if (to === undefined) {
+    if (d > 0 && S.filter === "todo" && !S.rows.some((r, i) => i !== S.idx && rowState(r) === "todo"))
+      toast(S.rows.some(r => r.skipped && !r.done) ? "Nothing left to do. Switch the filter to 'Skipped' for the ones you skipped." : "That's every row done 🎉", 3500);
+    else toast(d > 0 ? "That's the last row in this filter" : "That's the first row in this filter");
+    renderPanel();
+    return;
+  }
+  openRow(to);
+}
+function moveActive(d) {
+  const n = visFields(S.rows[S.idx]).length;
+  S.active = (S.active + d + n) % n;
+  renderPanel();
+  const f = visFields(S.rows[S.idx])[S.active];
+  if (f.type === "text") $(`#panel textarea[data-fi="${S.spec.fields.indexOf(f)}"]`).focus();
+}
+
+document.addEventListener("keydown", e => {
+  if (S.view !== "ds") return;
+  const t = e.target;
+  if (t.matches("textarea, input, select")) {
+    if (e.key === "Escape") { t.blur(); e.preventDefault(); }
+    else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); t.blur(); go(1); }
+    else if (e.key === "Tab" && t.matches("textarea, input")) { e.preventDefault(); t.blur(); moveActive(e.shiftKey ? -1 : 1); }
+    else if (t.matches("input[type=text]") && !t.value && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+      e.preventDefault(); go(e.key === "ArrowRight" ? 1 : -1);
+    }
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const row = S.rows[S.idx];
+  const f = visFields(row)[S.active];
+  const k = e.key;
+  if (k === "Tab") { e.preventDefault(); return moveActive(e.shiftKey ? -1 : 1); }
+  if (k === "ArrowRight") { e.preventDefault(); return go(1); }
+  if (k === "ArrowLeft") { e.preventDefault(); return go(-1); }
+  if (k === "S" && e.shiftKey) { e.preventDefault(); return toggleSkip(); }
+  if (k === "t" || k === "T") { e.preventDefault(); return toggleThread(); }
+  if (k === "Backspace" && f) { e.preventDefault(); return clearField(f); }
+  if (f && f.type === "choice") {
+    const i = optKeys(f).indexOf(k.toLowerCase());
+    if (i >= 0) { e.preventDefault(); return pick(f, f.options[i].value); }
+  }
+  if (f && f.type === "flags") {
+    if (k === "0") { e.preventDefault(); return finishFlags(f, true); }
+    const n = parseInt(k, 10);
+    if (n >= 1 && n <= f.cols.length) { e.preventDefault(); return toggleFlag(f, f.cols[n - 1]); }
+    if (k === "Enter" && !answered(f, row.values)) { e.preventDefault(); return finishFlags(f, false); }
+  }
+  if (f && f.type === "code" && k.length === 1 && /\w/.test(k)) {
+    const i = $("#panel input[type=text]"); if (i) i.focus();   // let the key type into the box
+    return;
+  }
+  if (k === "Enter") {
+    e.preventDefault();
+    if (row.done) return go(1);
+    const fields = visFields(row);
+    const next = fields.findIndex(g => g.required && !answered(g, row.values));
+    if (next >= 0) { S.active = next; renderPanel(); }
+    if (f && f.type === "text") $(`#panel textarea[data-fi="${S.spec.fields.indexOf(f)}"]`).focus();
+  }
+});
+
+/* ======================================================================= status polling + routing */
+setInterval(async () => {
+  try {
+    const st = await api("/api/status");
+    if (S.view === "ds" && S.spec && st[S.spec.id]) { Object.assign(S.summary, st[S.spec.id]); renderSync(); }
+    if (S.view === "home") {
+      let changed = false;
+      S.datasets.forEach(d => { const s = st[d.id]; if (s && (s.sync !== d.sync || s.done !== d.done)) { Object.assign(d, s); changed = true; } });
+      if (changed) renderHome();
+    }
+  } catch (e) {
+    const el = $("#sync"); if (el) el.innerHTML = `<span class="sync error"><span class="dot"></span>The labeller isn't running: start it again</span>`;
+  }
+}, 4000);
+window.addEventListener("beforeunload", () => { if (pendingRow) flushSave(); });
+
+function route() {
+  const m = location.hash.match(/^#\/ds\/([^/]+)(?:\/(.*))?$/);
+  if (m) {
+    const key = m[2] ? decodeURIComponent(m[2]) : null;
+    if (S.view === "ds" && S.spec && S.spec.id === m[1]) return;   // our own replaceState
+    openDataset(m[1], key).catch(err => { toast(err.message, 5000); location.hash = "#/"; });
+  } else showHome().catch(err => { $("#app").innerHTML = `<div class="home"><h1>Can't reach the labeller</h1><p>${esc(err.message)}</p></div>`; });
+}
+window.addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>

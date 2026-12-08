@@ -4,11 +4,32 @@ This file is for a new Claude session continuing this work. Read it first, then 
 
 ## Where things stand (2026-12-07)
 
-- **Full LLM labelling run:** 229 of 443 batches done (10,305 of 19,907 threads), 0 invalid. Next batch is b229. Carry on with `FULL_RUN.md` (runbook and status log). Run more waves only when the user asks.
+- **Full LLM labelling run:** 279 of 443 batches done (12,555 of 19,907 threads), 0 invalid. Next batch is b279. Carry on with `FULL_RUN.md` (runbook and status log). Run more waves only when the user asks.
 - **Client Thread Explorer:** rebuilt 2026-12-07 with the LLM labels. A **Show labels** button puts each thread's labels beside the conversation. See `explorer/README.md`.
+- **Hand labelling (2026-12-07):** use the HubSpot labeller (`labeler/`, double-click `Label HubSpot data.cmd`; see `labeler/README.md`). It covers the complaints, staff-mention and thread validation samples, the unmatched domains, and `Thread review - Competitor flags.xlsx` (the 9 "worth a look" threads). Labels are kept in OneDrive `Hubspot email analysis/labels/` and copied into each workbook.
 - **After the run:** `ML_TRANSITION_PLAN.md` is the plan for moving to ML classifiers, with the LLM kept for the ambiguous labels and rare churn signals. It includes a first baseline on the labels so far.
-- **New scripts (2026-12-07):** `evidence_check.py` (are evidence quotes verbatim; `status` doesn't check) and `offload_baseline.py` (the classifier baseline).
-- **Uncommitted:** the explorer changes (`prep_explorer.py`, `explorer_template.html`, `explorer/README.md`), the two new scripts, and these doc updates. Commit only when the user asks.
+- **New scripts (2026-12-07):**
+  - `evidence_check.py`: are evidence quotes verbatim (`status` doesn't check). Whole run so far: 5,981/5,985.
+  - `offload_baseline.py`: the classifier baseline.
+  - `complaint_emails.py`: finds the email in each complaint thread where the client complains, from the complaint evidence quote, and links it to the HubSpot email (mkey, xlsx row). All 1,319 complaint threads placed; writes `complaint_emails.parquet` in the run folder (local only).
+- `staff_mentions.py` (2026-12-07, no LLM): links placed staff to emails using `SC Engagement List2026-11-15 09_48_04.xlsx` (who was placed with which client, and when).
+  - **Candidates:** staff engaged with the thread's client on the message date, give or take 30 days.
+  - **Address matches:** the sender or a To/Cc address is the staffer's Cloudstaff or trusted client-issued address.
+  - **Name matches,** in the message's own words (before the signature):
+    - first name, the nickname from the username (LourdesR → Lourdes), or the handle
+    - first name followed by surname, with the surname allowed one typo
+    - fuzzy first names only at 8+ letters
+  - **Ties:** broken by who takes part in the thread, then by who was engaged on that exact date; otherwise the row is `ambiguous`.
+  - **Not linked:**
+    - a first name shared with another person in the thread (`participant_clash`)
+    - a name right after a sign-off
+    - a first name followed by a different surname or initial ("Rosa Diaz" for a Rosa Cruz, "Dana K.")
+  - **Flagged:** `client_name_clash` (a client-side sender at that client has the same first name, and the staffer isn't in the thread); `client_contact` (a staffer acting as the client's coordinator, in 20+ threads and at least 20% of the client's threads); `context` = `list` (a message naming 5+ staff).
+  - **Results:** 130,749 links, 44,004 thread × staff pairs, 6,009 staff. 31% of the 1,319 complaint emails name a placed staff member.
+  - **Precision:** reading a sample, about 27 of 30 body/greeting name links were right. A 238-row hand-check sample (`Staff mentions - validation sample.xlsx`) is not scored yet.
+  - **Run:** about 3.5 min. Output goes to `work/pipeline/staff_mentions/`, local only. `--sample-only` rebuilds just the hand-check workbook.
+- `pasted.py` (2026-12-08): finds Cloudstaff emails pasted or forwarded inside a non-Cloudstaff sender's message, with no reply header for threads.py to split on. From b279, `full_run.py wave` marks them in the digests and the brief says they aren't the sender's words. `signals.py` drops them from `own` on its next rebuild (not re-run yet), and `staff_mentions.py` drops them now. See the FULL_RUN.md log.
+- **Uncommitted:** `pasted.py`, `staff_mentions.py`, the explorer changes (`prep_explorer.py`, `explorer_template.html`, `explorer/README.md`), the two new scripts, and these doc updates. Commit only when the user asks.
 
 The rest of this file is the background up to 2026-12-03. Where it conflicts with the above or with `FULL_RUN.md`, those are newer.
 
@@ -136,7 +157,7 @@ Thread ids and message keys come out the same when steps 1–6 are re-run on the
 5. **Waiting on the user**:
    - hand labels in `Client complaints - validation sample.xlsx` (then run `complaints.py score --human`)
    - shortcodes for unmatched domains
-   - the competitor flags logged as "worth a look" in `FULL_RUN.md` (b209 th 22129, b211 th 133535, b226 th 128462)
+   - the competitor flags logged as "worth a look" in `FULL_RUN.md` (b209 th 22129, b211 th 133535, b226 th 128462, b235 th 155223, b242 th 27959 and 2228, b240 th 68893, b245 th 154707 and 29459)
    - the decisions listed in `ML_TRANSITION_PLAN.md`
 
 ## Gotchas

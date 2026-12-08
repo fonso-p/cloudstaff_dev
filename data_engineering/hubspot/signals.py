@@ -119,6 +119,71 @@ def client_tz(c: pd.DataFrame) -> pd.Series:
     return s[~s.index.duplicated()]
 
 
+def message_utc(work: Path) -> pd.DataFrame:
+    """One UTC time per message (mkey), from the pipeline's saved files.
+
+    A quoted header's time is in the zone of whoever quoted it (the sender of the message above it in the
+    logged email), with no offset written. Each quoter's offset is learned from the data: messages quoted
+    both by a client contact (zone from MyStaff) and by the quoter give local minus UTC; the quoter's
+    usual offset (half-hour steps, 3+ messages, 60%+ agreement) is used. A US-based account manager is then
+    on US time, not Manila. Quoters with no learned offset fall back to the old rule (Cloudstaff
+    and staff: Manila; client: MyStaff zone) and, if none applies, the thread client's zone or Manila; those
+    times are `approx`. Messages with a date only get no UTC time.
+    Returns mkey -> utc, approx (the median over the message's copies; learned/exact copies win)."""
+    ms = pd.read_parquet(work / "signals" / "message_signals.parquet", columns=["mkey", "party", "thread_client"])
+    cp = pd.read_parquet(work / "threads" / "copies.parquet",
+                         columns=["row", "pos", "mkey", "from_email", "sent", "sent_is_date_only"])
+    party = ms.drop_duplicates("mkey").set_index("mkey").party
+    client = ms.drop_duplicates("mkey").set_index("mkey").thread_client
+    tz_by_client = client_tz(load_clients())
+    cp = cp.sort_values(["row", "pos"])
+    above = cp.groupby("row").shift(1)
+    cp["quoter"] = above.mkey.map(party)
+    cp["quoter_email"] = above.from_email.str.lower()
+    # a Cloudstaff quoter with no address on record: the HubSpot user who logged the email (the newest
+    # message's sender in 97% of logged emails where that sender is a known Cloudstaff address)
+    logger = pd.read_parquet(work / "threads" / "messages.parquet", columns=["row", "Username"]) \
+        .dropna().drop_duplicates("row").set_index("row").Username.str.lower() + "@cloudstaff.com"
+    gap = cp.quoter_email.isna() & cp.quoter.eq("cloudstaff")
+    cp.loc[gap, "quoter_email"] = cp.row[gap].map(logger)
+    ok = cp.pos.gt(0) & cp.sent.notna() & ~cp.sent_is_date_only.fillna(False).astype(bool)
+    cp = cp[ok].copy()
+    ctz = cp.mkey.map(client).map(tz_by_client)
+
+    # 1. reference times: copies quoted by a client contact whose client zone is known
+    ref = cp[cp.quoter.isin(["client", "client?"]) & ctz.notna()].copy()
+    ref["utc"] = to_utc(ref.sent, ctz[ref.index]).dt.tz_localize(None)
+    ref_utc = ref.dropna(subset=["utc"]).groupby("mkey").utc.median()
+    # 2. each quoter's usual offset (local - UTC), from messages that also have a reference time
+    o = cp[cp.quoter_email.notna() & cp.mkey.isin(ref_utc.index)]
+    off = ((o.sent - o.mkey.map(ref_utc)).dt.total_seconds() / 1800).round() / 2     # hours, half-hour steps
+    off = off[off.abs() <= 14]
+    learned = {}
+    for q, s in off.groupby(o.quoter_email[off.index]):
+        vc = s.value_counts()
+        if len(s) >= 3 and vc.iat[0] / len(s) >= 0.6:
+            learned[q] = vc.index[0]
+    # 3. UTC per copy: learned offset, else the old rule, else a guess
+    lo = cp.quoter_email.map(learned)
+    cp["utc"] = pd.NaT
+    has = lo.notna()
+    cp.loc[has, "utc"] = cp.sent[has] - pd.to_timedelta(lo[has], unit="h")
+    cp["approx"] = ~has
+    rule = np.where(cp.quoter.isin(["cloudstaff", "cs_staff"]), CS_TZ,
+                    np.where(cp.quoter.isin(["client", "client?"]), ctz, None))
+    rule = pd.Series(rule, index=cp.index).where(lambda s: s.notna(), ctz.fillna(CS_TZ))
+    rest = ~has
+    cp.loc[rest, "utc"] = to_utc(cp.sent[rest], rule[rest]).dt.tz_localize(None).values
+    # a client quoter in a known zone is as good as a learned offset
+    cp.loc[rest & cp.quoter.isin(["client", "client?"]) & ctz.notna(), "approx"] = False
+    cp = cp[cp.utc.notna()]
+    best = cp.groupby("mkey").approx.transform("min")
+    cp = cp[cp.approx == best]
+    out = cp.groupby("mkey").agg(utc=("utc", "median"), approx=("approx", "first"))
+    out.attrs["learned"] = len(learned)
+    return out
+
+
 def to_utc(local: pd.Series, zones: pd.Series) -> pd.Series:
     out = pd.Series(pd.NaT, index=local.index, dtype="datetime64[ns, UTC]")
     for z, idx in zones.dropna().groupby(zones.dropna()).groups.items():
@@ -188,6 +253,10 @@ def main() -> None:
 
     # ---- apologies and complaint candidates (own words only)
     msgs["own"] = msgs.text.map(own_text)
+    # Cloudstaff emails pasted or forwarded inside a non-Cloudstaff sender's message are not their words
+    from pasted import drop_pasted
+    other = ~msgs.party.isin(["cloudstaff", "cs_staff"]) & msgs.text.str.contains("cloudstaff.com", case=False, na=False)
+    msgs.loc[other, "own"] = msgs.loc[other, "text"].map(lambda t: own_text(drop_pasted(t)))
     cs = msgs.party.eq("cloudstaff") & ~msgs.template
     msgs["apology"] = None
     msgs.loc[cs, "apology"] = msgs.loc[cs, "own"].map(apology_type)

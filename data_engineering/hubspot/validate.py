@@ -31,6 +31,12 @@ OUT = GAPS_XLSX.parent / "Thread labels - validation sample.xlsx"
 CHECK_SIGNALS = ["complaint", "add_staff", "replacement_staff", "reduce_staff", "competitor_or_insourcing",
                  "payment_problem", "price_or_cost_pushback", "staff_performance_issue", "staff_concern"]
 YN = ["Y", "N"]
+OUTCOME_MEANING = {"resolved": "request answered / issue fixed, nothing left to do",
+                   "moved_to_call_or_meeting": "thread ends by setting up or pointing to a call or meeting",
+                   "awaiting_cloudstaff": "client asked for something, no Cloudstaff answer follows",
+                   "awaiting_client": "Cloudstaff asked the client for something, no client answer follows",
+                   "in_progress": "next steps agreed and under way, nobody waiting on a specific reply",
+                   "unclear": "cannot tell"}
 
 
 def thread_text(run: Path, ids: set) -> dict:
@@ -77,14 +83,8 @@ def sample(args) -> None:
             "The model's answers are hidden; scoring: python validate.py score --xlsx <this file>.",
         ]}).to_excel(xw, sheet_name="readme", index=False)
         sheet.to_excel(xw, sheet_name="validate", index=False)
-        meaning = {"resolved": "request answered / issue fixed, nothing left to do",
-                   "moved_to_call_or_meeting": "thread ends by setting up or pointing to a call or meeting",
-                   "awaiting_cloudstaff": "client asked for something, no Cloudstaff answer follows",
-                   "awaiting_client": "Cloudstaff asked the client for something, no client answer follows",
-                   "in_progress": "next steps agreed and under way, nobody waiting on a specific reply",
-                   "unclear": "cannot tell"}
         defs = pd.DataFrame({"label": list(TOPICS) + OUTCOMES,
-                             "meaning": list(TOPICS.values()) + [meaning.get(o, "") for o in OUTCOMES]})
+                             "meaning": list(TOPICS.values()) + [OUTCOME_MEANING.get(o, "") for o in OUTCOMES]})
         defs.to_excel(xw, sheet_name="definitions", index=False)
         model.to_excel(xw, sheet_name="model", index=False)
         lists = {"topic": list(TOPICS), "outcome": OUTCOMES, "client_sentiment": SENTIMENT, "yn": YN,

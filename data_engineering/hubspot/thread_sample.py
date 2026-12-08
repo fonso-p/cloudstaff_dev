@@ -233,7 +233,10 @@ _PH_OLD = """Names, emails and
 companies are replaced by placeholders such as <CS_PERSON_3>, <CS_STAFF_4>, <CLIENT_PERSON_7>,
 <CLIENT_COMPANY>, <PERSON>; read them as people/companies."""
 _PH_NEW = """`from` shows the
-sender's display name and, when logged, their email address in <...>."""
+sender's display name and, when logged, their email address in <...>. Text between "[Pasted Cloudstaff
+email ...]" and "[End of pasted Cloudstaff email]", or between "[This text carries a Cloudstaff signature
+...]" and "[End of Cloudstaff-signed text]", was written by Cloudstaff (or its staff), not by the sender
+shown: never take it as the sender's words (for example, not as a client complaint or a client request)."""
 _SI_OLD = """- "staff_involved": list of the placeholders (<CS_STAFF_n> or <CS_PERSON_n>, exactly as written) of the
   OFFSHORE staff members this thread is about: being hired, replaced, ended, praised, complained about, on
   leave, getting a pay rise, etc. Not the account managers, recruiters or billing people who are just
@@ -243,8 +246,15 @@ _SI_NEW = """- "staff_involved": list of the OFFSHORE staff members this thread 
   billing people who are just writing. For each one give their email address exactly as shown in a `from`
   line if they sent a message in the thread, otherwise their full name as written (first and last name when
   the thread gives both). [] if none, or if only a role is mentioned ("the new hire")"""
-assert _PH_OLD in BRIEF_V2 and _SI_OLD in BRIEF_V2
-BRIEF_V2_ORIGINAL = BRIEF_V2.replace(_PH_OLD, _PH_NEW).replace(_SI_OLD, _SI_NEW)
+# from b279 (2026-12-08): staged digests show UTC times and are sorted by them
+_TM_OLD = """- A time shown as "(time unknown)" means only the date was recorded: do not rely on the order of messages
+  within that day."""
+_TM_NEW = """- Times are in UTC, converted from each sender's local time, and messages are sorted by them. "(approx.)"
+  means the time zone was guessed, so the time may be off by a few hours. A time shown as "(time unknown)"
+  means only the date was recorded: do not rely on the order of messages within that day.
+- Ignore the number `n` on each message: it is for record keeping only."""
+assert _PH_OLD in BRIEF_V2 and _SI_OLD in BRIEF_V2 and _TM_OLD in BRIEF_V2
+BRIEF_V2_ORIGINAL = BRIEF_V2.replace(_PH_OLD, _PH_NEW).replace(_SI_OLD, _SI_NEW).replace(_TM_OLD, _TM_NEW)
 
 
 def _staff_ok(x) -> bool:

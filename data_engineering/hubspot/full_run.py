@@ -139,7 +139,11 @@ def stage_original(run: Path, batches: list[str]) -> None:
     mail = ms.dropna(subset=["from_email"]).drop_duplicates("mkey").set_index("mkey").from_email
     ix["email"] = ix.mkey.map(mail)
     by_th = {th: list(g.sort_values("msg_no").email) for th, g in ix.groupby("th")}
-    n = got = 0
+    keys_by_th = {th: list(g.sort_values("msg_no").mkey) for th, g in ix.groupby("th")}
+    from pasted import mark_pasted
+    from signals import message_utc
+    utc = message_utc(run.parent / "pipeline")
+    n = got = pasted = moved = shown_utc = 0
     for b in batches:
         lines = []
         for l in open(run / "batches" / f"{b}.jsonl", encoding="utf-8"):
@@ -147,18 +151,64 @@ def stage_original(run: Path, batches: list[str]) -> None:
                 continue
             d = json.loads(l)
             em = iter(by_th.get(d["th"], []))
+            keys = keys_by_th.get(d["th"], [])
+            i = 0
             for m in d["messages"]:
                 if not m["from"]:
                     continue
+                # times in UTC (from b279): local header times mix the quoters' time zones. `n` is the
+                # message's position before sorting, which index.parquet's msg_no refers to
+                m["n"] = i
+                k = keys[i] if i < len(keys) else None
+                i += 1
+                if k in utc.index and "time unknown" not in m["when"]:
+                    u, approx = utc.at[k, "utc"], utc.at[k, "approx"]
+                    m["when"] = f"{u:%Y-%m-%d %H:%M} UTC" + (" (approx.)" if approx else "")
+                    m["_t"] = u.value
+                    shown_utc += 1
+                # Cloudstaff emails pasted or forwarded inside a non-Cloudstaff sender's message (from b279)
+                if not m["from"].lower().startswith("cloudstaff"):
+                    m["text"], k = mark_pasted(m["text"])
+                    pasted += k
                 e = next(em, None)
                 n += 1
                 if isinstance(e, str) and "@" in e:
                     got += 1
                     if e.lower() not in m["from"].lower():
                         m["from"] = f"{m['from']} <{e}>"
+            before = [m.get("n") for m in d["messages"]]
+            d["messages"] = sort_by_utc(d["messages"])
+            moved += before != [m.get("n") for m in d["messages"]]
             lines.append(json.dumps(d, ensure_ascii=False))
         (run / "original" / f"{b}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"staged {len(batches)} batch(es) as original text in original/; sender email on {got:,} of {n:,} messages")
+    print(f"staged {len(batches)} batch(es) as original text in original/; sender email on {got:,} of {n:,} messages; "
+          f"{pasted:,} pasted Cloudstaff block(s) marked; UTC time on {shown_utc:,} messages; "
+          f"{moved:,} thread(s) re-ordered")
+
+
+def sort_by_utc(msgs: list[dict]) -> list[dict]:
+    """Sort a digest's messages by UTC time, separately before and after the "[... N not shown]" marker.
+    A message with only a date sorts at the start of that day, or right after the message it followed
+    when that one is on the same day."""
+    import pandas as pd
+
+    def part(ms: list[dict]) -> list[dict]:
+        last, keyed = None, []
+        for j, m in enumerate(ms):
+            t = m.pop("_t", None)
+            if t is None:
+                try:
+                    day = pd.Timestamp(m.get("when", "")[:10]).value
+                except ValueError:
+                    day = None
+                t = max(x for x in (last, day, -1) if x is not None)
+            last = t
+            keyed.append((t, j, m))
+        return [m for *_, m in sorted(keyed, key=lambda x: (x[0], x[1]))]
+    cut = next((j for j, m in enumerate(msgs) if not m.get("from")), None)
+    if cut is None:
+        return part(msgs)
+    return part(msgs[:cut]) + [msgs[cut]] + part(msgs[cut + 1:])
 
 
 def repair(args) -> None:

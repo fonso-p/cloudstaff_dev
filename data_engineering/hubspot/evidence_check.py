@@ -1,5 +1,5 @@
 """Check that each evidence quote in the full run's out/bNNN.jsonl appears in its thread's digest
-(original/ if staged there, else batches/), ignoring case and whitespace. `full_run.py status` does not test this.
+(the file the agent read: original/, scrubbed/, else batches/), ignoring case and whitespace. `full_run.py status` does not test this.
 
 Usage: python data_engineering/hubspot/evidence_check.py <full_run> [--from 190] [--to 228]
 Prints one line per 10 batches and lists the quotes not found."""
@@ -20,14 +20,17 @@ for w in range(a.lo - a.lo % 10, a.hi + 1, 10):
         out = a.run / "out" / f"b{b:03d}.jsonl"
         if not out.exists():
             continue
-        src = a.run / "original" / f"b{b:03d}.jsonl"
-        if not src.exists():
-            src = a.run / "batches" / f"b{b:03d}.jsonl"
+        # what the agent read: original/ (from b120), scrubbed/ (b000-b119), else the raw digest
+        src = next((a.run / d / f"b{b:03d}.jsonl" for d in ("original", "scrubbed", "batches")
+                    if (a.run / d / f"b{b:03d}.jsonl").exists()))
         text = {}
         for l in open(src, encoding="utf-8"):
             if l.strip():
                 d = json.loads(l)
-                text[int(d["th"])] = norm(json.dumps(d, ensure_ascii=False)) + " " + norm(str(d))
+                # the plain text too: in the JSON forms a line break is the two characters "\n", so a
+                # quote spanning a line break would not match them
+                plain = " ".join([str(d.get("subjects", ""))] + [str(m.get("text", "")) for m in d.get("messages", [])])
+                text[int(d["th"])] = " | ".join((norm(plain), norm(json.dumps(d, ensure_ascii=False)), norm(str(d))))
         for l in open(out, encoding="utf-8"):
             if not l.strip():
                 continue

@@ -104,11 +104,18 @@ One row per thread, in `work/datasets/train_v1.parquet`:
 
 ## Phase 2: baseline classifiers
 
-The packages are already in `pyproject.toml`: scikit-learn, lightgbm and sentence-transformers. Train per label, from simple to stronger:
+The packages are already in `pyproject.toml`: scikit-learn, lightgbm and sentence-transformers. Train per label, from simple to stronger. Every option runs locally, so no email text leaves the machine.
 
-1. TF-IDF on subject and text, with logistic regression.
-2. Sentence-transformer embeddings plus structural features, with logistic regression or LightGBM.
-3. Only if 1 and 2 fall short: fine-tune a small transformer.
+| # | Option | How | Strengths | Limits | Hardware |
+|---|---|---|---|---|---|
+| A | **TF-IDF + logistic regression** | Word and bigram counts on subject and text, one model per label. The early baseline above | Fast, transparent (top words per class), a CPU retrains it in minutes | Blind to message order and meaning; paraphrases and negations ("we won't be replacing her") get missed | CPU |
+| B | **Embeddings + classifier** | A frozen sentence-transformer (e.g. `all-MiniLM-L6-v2`, or a stronger `bge`/`e5`/`gte` model) turns each message into a vector. Pool to one thread vector (mean, plus the last client message and the last Cloudstaff message on their own), add the structural features from Phase 1, then logistic regression or LightGBM per label | Captures meaning, not just words. The embeddings are computed once and reused for every label, and they also give similar-thread search for the explorer. Cheap to retrain | The encoder isn't tuned to this task; long messages are cut at the encoder's limit (often 256–512 tokens) | CPU works (embedding ~20k threads takes about an hour); a GPU makes it minutes |
+| C | **Fine-tuned DistilBERT** (or a similar small encoder) | Fine-tune the whole encoder on the LLM labels: one shared encoder with a head per label (softmax for topic, stage, nature, outcome and sentiment; sigmoid per signal). Use class weights or oversampling for the rare signals | Usually the most accurate classifier per token of text; it learns this domain's wording. Runs fast once trained | **512-token input limit.** Many threads are longer, so feed the first message, the last 2–3 messages and the outside-thread note, or chunk and pool. A long-context encoder (e.g. ModernBERT, 8k tokens) avoids most of the cutting. Needs a GPU to train, and more care with tuning and calibration | GPU to train (a few hours on one consumer GPU); CPU is fine for inference |
+| D | **Fine-tuned local LLM (Qwen)** | See "Local generative model" below. Not a classifier: it writes the full label JSON, including evidence and summary | The only local option that can produce the free-text fields (`evidence`, `summary`, `staff_involved`) and reason about `outcome` | Heaviest to run and to evaluate; it inherits Sonnet's mistakes | GPU to train and to serve |
+
+**Order:** A is done. Run B next: it's cheap, and it shows how much meaning adds over word counts. Try C on the labels where B still falls short of the gate, most likely `subtopic`, `stage` and the churn signals. `outcome` probably needs the structural features (who wrote last, whether the last request was answered, the note) more than a better text model, so test B and C on it with those features added. If they still trail, leave it with the LLM.
+
+**Combining:** B and C can feed the same router (Phase 3). A practical setup is C for the frequent labels plus B's embeddings as a high-recall screen for the rare churn signals.
 
 **Evaluation**, for each label:
 - Agreement with the LLM labels on held-out clients: macro-F1, plus per-class recall for the rare signals.
@@ -117,6 +124,32 @@ The packages are already in `pyproject.toml`: scikit-learn, lightgbm and sentenc
 - A coverage curve: how much accuracy is kept when the classifier keeps only its top X% most confident threads.
 
 **Gate:** for each label, accept the classifier where, at a useful coverage (say 70%+ of threads), its accuracy on the human sample is within an agreed margin of the LLM's. Phase 0 gives the numbers to pick the margin from.
+
+## Option: a local generative model in place of the Claude API (Qwen)
+
+Added 2026-12-07 at the user's request. This option replaces the **LLM** side of the design (the hard labels, evidence and summary) with an open-weights model fine-tuned on the full run's labels and run on Cloudstaff's own hardware. The classifiers above stay as they are.
+
+**Why consider it**
+- **Governance.** Decision 1 is blocked on whether client email text may go to an external API. A local model keeps every email in-house. Check with IT and security first: some organisations restrict model weights by country of origin.
+- **Cost.** After fine-tuning, the 10 KB brief is no longer needed in each prompt, and threads go one per call. The running cost is the GPU.
+- **Fit.** The task is narrow and fixed: one thread in, one JSON object with a fixed schema out. Fine-tuned 7–14B models usually get close to a frontier model on this kind of task.
+
+**How**
+1. **Training data:** dataset v1 (Phase 0). Input: the thread digest (the same text as in Phase 1), with no brief or only a short one. Target: the label JSON line. Split by client, as everywhere else.
+2. **Model:** a current Qwen instruct model in the 7–14B range, with enough context for long digests. Confirm the licence of the exact model (most Qwen releases are Apache 2.0).
+3. **Fine-tune:** LoRA or QLoRA (e.g. with Hugging Face PEFT or Unsloth). This fits on one 24–48 GB GPU. Oversample the rare signals so the model sees enough of them.
+4. **Serve:** vLLM or Ollama, with constrained JSON decoding against the schema so every output is valid.
+5. **Evaluate:** the same per-label tables as Phase 2 (agreement with Sonnet on held-out clients and accuracy on the human sample), plus:
+   - recall on the rare churn signals, reported separately
+   - evidence quotes verbatim, using `evidence_check.py` (small models paraphrase more often)
+   - a read-through of ~50 summaries
+
+**Risks**
+- **It learns Sonnet's mistakes.** Sonnet is the reference, not ground truth; only the human sample can show whether either model is right.
+- **The rare signals have few examples:** competitor/insourcing is ~1% (~200 threads in the full run). A small model is most likely to be weak on exactly the signals that drive churn risk. Keep a fallback to a stronger model (the Claude API, or in-session agents) for threads where a churn signal fires or confidence is low.
+- **Upkeep.** A model you host needs updates, serving and monitoring (Phase 5) like any other service.
+
+**Gate:** on the human sample, the fine-tuned model is within the agreed margin of Sonnet on each LLM-owned label, and its recall on the churn signals is at least the recall of the Phase 2 screen plus fallback design.
 
 ## Phase 3: routing
 
@@ -140,7 +173,7 @@ Set the thresholds per label on the held-out set, so that the accuracy of classi
 | Extract | `extract_email.py` by hand | Scheduled extract of new or changed emails since the last run |
 | Threads, signals, catalog, follow-up | Run by hand into `work/pipeline` | Incremental: only threads with new messages are rebuilt and relabelled |
 | Classify | — | `classify.py`: loads the versioned models, writes predictions plus confidence |
-| LLM pass | In-session Sonnet agents in waves, limited by the 5-hour spend limit | Claude API (Message Batches API, prompt caching for the brief), with schema validation and automatic retries. Needs an API key and sign-off (see decisions) |
+| LLM pass | In-session Sonnet agents in waves, limited by the 5-hour spend limit | Claude API (Message Batches API, prompt caching for the brief), with schema validation and automatic retries. Needs an API key and sign-off (see decisions). Or a fine-tuned local Qwen model (see the option above), with the Claude API or agents as a fallback for churn signals |
 | Merge | `thread_sample.py merge` | Same logic, plus per-label source and confidence |
 | Outputs | `labels.parquet`, `export.py`, explorer | Client × month roll-up table, refreshed each run; joins to StaffCentral, PB4108 and staff NPS |
 
@@ -163,7 +196,8 @@ These came up repeatedly in agent reports during the run:
 
 ## Decisions needed from the user
 
-1. **LLM in production:** Claude API with an API key, or keep in-session agents. This affects governance, since original email text would go to the API.
+1. **LLM in production:** Claude API with an API key, keep in-session agents, or a fine-tuned local model (Qwen). This affects governance: original email text would go to the API, but not to a local model.
+   - **GPU access:** is there a GPU (on-prem or a cloud VM under Cloudstaff's account)? DistilBERT fine-tuning (option C) and the local LLM option need one; TF-IDF and embeddings (A, B) don't.
 2. **Accuracy target per label,** and how much the classifier may trail the LLM.
 3. **Refresh cadence:** daily, weekly or monthly. Also where the pipeline runs: a local scheduled task or a shared server.
 4. **Human validation effort:** size of the Phase 0 sample with the rare-signal oversample, and who labels it.
@@ -174,7 +208,8 @@ These came up repeatedly in agent reports during the run:
 |---|---|---|
 | 0: close out the run | The remaining waves, plus 1–2 days, plus the user's validation time | — |
 | 1: training table | 1–2 days | 0 |
-| 2: baselines and evaluation | 3–5 days | 1, plus the human scores from 0 |
+| 2: baselines and evaluation | 3–5 days for A and B; add 3–5 days for C (DistilBERT) | 1, plus the human scores from 0; C needs a GPU |
+| Local LLM option (Qwen) | 1–2 weeks for a pilot: fine-tune, serve, evaluate | 0 (dataset v1 and human scores), a GPU, IT/security sign-off |
 | 3: routing | 2–3 days | 2 |
 | 4: production pipeline | 1–2 weeks | 3, plus decision 1 |
 | 5: monitoring | 2–3 days, then ongoing | 4 |
