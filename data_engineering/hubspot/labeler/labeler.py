@@ -29,7 +29,6 @@ from datasets import HUB, MESSAGES, RUN, SPEC_SHEET, all_specs  # noqa: E402
 from store import Dataset  # noqa: E402
 
 DATASETS: dict[str, Dataset] = {}
-THREAD_INDEX: dict[int, Path] = {}
 INDEX_LOCK = threading.Lock()
 
 
@@ -47,19 +46,73 @@ PARTY = {"client": "client", "cloudstaff": "Cloudstaff", "cs_staff": "Cloudstaff
          "unknown": "unknown sender", "freemail": "personal email", "system": "system"}
 
 
+UTC = {}
+UTC_LOCK = threading.Lock()
+DAY_NS = 86_400 * 10**9
+
+
+def utc_times():
+    """mkey -> utc, approx from signals.message_utc (each quoter's learned time zone), worked out once.
+    None when it can't be worked out; the threads are then shown in logged order."""
+    with UTC_LOCK:
+        if "u" not in UTC:
+            try:
+                from signals import message_utc
+                print("Working out message times (UTC)...")
+                UTC["u"] = message_utc(MESSAGES.parent.parent)
+            except Exception as e:  # noqa: BLE001 - the thread view must still work
+                print(f"UTC times not available ({e}); showing messages in logged order")
+                UTC["u"] = None
+        return UTC["u"]
+
+
+def utc_order(m):
+    """Add `utc`, `approx` and a sort key `t` to messages already in thread/pos order, as in the full run's
+    digests from b279. A message with no UTC time (date only, or no time) sorts at the start of its day,
+    or right after the message it followed when that one is on the same day."""
+    import numpy as np
+    import pandas as pd
+    u = utc_times()
+    if u is not None:
+        m = m.join(u[["utc", "approx"]], on="mkey")
+    else:
+        m["utc"], m["approx"] = pd.NaT, False
+    m["approx"] = m.approx.fillna(False).astype(bool)
+    utc = m.utc.to_numpy("datetime64[ns]").astype("int64")
+    has = m.utc.notna().to_numpy()
+    day = m.sent.dt.normalize().to_numpy("datetime64[ns]").astype("int64")
+    day_ok = m.sent.notna().to_numpy()
+    th = m.thread_id.to_numpy()
+    t = np.empty(len(m), dtype="int64")
+    last, prev_th = None, None
+    for i in range(len(m)):
+        if th[i] != prev_th:
+            last, prev_th = None, th[i]
+        if has[i]:
+            v = utc[i]
+        elif day_ok[i]:
+            same_day = last is not None and day[i] <= last < day[i] + DAY_NS
+            v = last if same_day else day[i]
+        else:
+            v = last if last is not None else -1
+        t[i] = last = v
+    m["t"] = t
+    return m.sort_values(["thread_id", "t", "pos"], kind="stable").reset_index(drop=True)
+
+
 def whole_thread(th: int, mark: str = "") -> str | None:
-    """Every message of the thread, untrimmed, oldest first, each with only its own new words (quoted history
-    stripped), from the pipeline's message_signals.parquet. The message with key `mark` is flagged with ▶.
-    Falls back to the LLM run's digest when that file is missing."""
+    """Every message of the thread, untrimmed, oldest first by UTC time, each with only its own new words
+    (quoted history stripped), from the pipeline's message_signals.parquet. The message with key `mark` is
+    flagged with ▶. Falls back to the LLM run's digest when that file is missing."""
     import pandas as pd
     with INDEX_LOCK:
         if not MSGS and MESSAGES.exists():
             m = pd.read_parquet(MESSAGES, columns=["thread_id", "pos", "mkey", "sent", "sent_is_date_only", "party",
                                                    "from_name", "from_email", "subject", "own"])
-            m = m.sort_values(["thread_id", "pos"]).reset_index(drop=True)
+            m = utc_order(m.sort_values(["thread_id", "pos"]).reset_index(drop=True))
             MSGS["df"], MSGS["ix"] = m, m.groupby("thread_id").indices
     if not MSGS:
-        return thread_digest(th)
+        return run_digest(th)
     ix = MSGS["ix"].get(th)
     if ix is None:
         return None
@@ -67,7 +120,9 @@ def whole_thread(th: int, mark: str = "") -> str | None:
     subjects = " | ".join(dict.fromkeys(s for s in g.subject.fillna("") if s))
     out = [f"SUBJECT: {subjects}\nMESSAGES: {len(g)}\n"]
     for r in g.itertuples():
-        if pd.isna(r.sent):
+        if pd.notna(r.utc):
+            when = r.utc.strftime("%Y-%m-%d %H:%M UTC") + (" (approx.)" if r.approx else "")
+        elif pd.isna(r.sent):
             when = "(time unknown)"
         else:
             when = r.sent.strftime("%Y-%m-%d") + (" (time unknown)" if r.sent_is_date_only else r.sent.strftime(" %H:%M"))
@@ -78,23 +133,87 @@ def whole_thread(th: int, mark: str = "") -> str | None:
     return "\n\n".join(out)
 
 
-def thread_digest(th: int) -> str | None:
-    """The thread as the LLM run saw it (unscrubbed digest from full_run/batches), in validate.py's text format."""
+DIGESTS: dict[int, str] = {}     # th -> raw digest line from full_run/batches
+MSG_KEYS: dict[int, list] = {}   # th -> the digest messages' mkeys, in digest order (index.parquet)
+
+
+def digest_dict(th: int) -> dict | None:
+    """The thread's digest as the LLM run saw it (unscrubbed, from full_run/batches), as a fresh dict."""
     with INDEX_LOCK:
-        if not THREAD_INDEX:
+        if not DIGESTS:
             for p in sorted((RUN / "batches").glob("b*.jsonl")):
                 for line in open(p, encoding="utf-8"):
                     i = line.find('"th":')
                     if i >= 0:
-                        THREAD_INDEX[int(line[i + 5:].split(",", 1)[0].strip().strip('"'))] = p
-    p = THREAD_INDEX.get(th)
-    if not p:
+                        DIGESTS[int(line[i + 5:].split(",", 1)[0].strip().strip('"'))] = line
+        if not MSG_KEYS and (RUN / "index.parquet").exists():
+            import pandas as pd
+            ix = pd.read_parquet(RUN / "index.parquet", columns=["th", "msg_no", "mkey"]).sort_values(["th", "msg_no"])
+            MSG_KEYS.update({int(t): list(g.mkey) for t, g in ix.groupby("th")})
+    line = DIGESTS.get(th)
+    return json.loads(line) if line else None
+
+
+def sort_digest(msgs: list[dict]) -> list[dict]:
+    """Sort digest messages by `_t` (UTC), separately before and after the "[... N not shown]" marker.
+    A message with no UTC time sorts at the start of its day, or right after the message it followed when
+    that one is on the same day."""
+    import pandas as pd
+
+    def part(ms):
+        last, keyed = None, []
+        for j, m in enumerate(ms):
+            t = m.pop("_t", None)
+            if t is None:
+                try:
+                    day = pd.Timestamp(m.get("when", "")[:10]).value
+                except ValueError:
+                    day = None
+                if day is not None:
+                    t = last if last is not None and day <= last < day + DAY_NS else day
+                else:
+                    t = last if last is not None else -1
+            last = t
+            keyed.append((t, j, m))
+        return [m for *_, m in sorted(keyed, key=lambda x: (x[0], x[1]))]
+    cut = next((j for j, m in enumerate(msgs) if not m.get("from")), None)
+    if cut is None:
+        return part(msgs)
+    return part(msgs[:cut]) + [msgs[cut]] + part(msgs[cut + 1:])
+
+
+def run_digest(th: int) -> str | None:
+    """The LLM run's digest of the thread, with times in UTC and messages in date order (as staged from b279)."""
+    import pandas as pd
+    d = digest_dict(th)
+    if d is None:
         return None
-    for line in open(p, encoding="utf-8"):
-        d = json.loads(line)
-        if int(d["th"]) == th:
-            return digest_text(d)
-    return None
+    u, keys, i = utc_times(), MSG_KEYS.get(th, []), 0
+    for m in d["messages"]:
+        if not m.get("from"):
+            continue
+        k = keys[i] if i < len(keys) else None
+        i += 1
+        if u is not None and k in u.index and "time unknown" not in (m.get("when") or ""):
+            t, approx = u.at[k, "utc"], u.at[k, "approx"]
+            if pd.notna(t):
+                m["when"] = f"{t:%Y-%m-%d %H:%M} UTC" + (" (approx.)" if pd.notna(approx) and bool(approx) else "")
+                m["_t"] = t.value
+    d["messages"] = sort_digest(d["messages"])
+    return digest_text(d)
+
+
+def with_sorted_threads(spec: dict, row: dict) -> dict:
+    """A row whose "thread" block (text copied into the workbook when it was built) is replaced by the
+    run's digest in date order. The workbook itself is not changed."""
+    col, th = next((b["col"] for b in spec.get("show", []) if b.get("kind") == "thread"), None), row.get(spec.get("thread_col", ""))
+    if not col or th in (None, ""):
+        return row
+    try:
+        txt = run_digest(int(float(th)))
+    except (TypeError, ValueError):
+        return row
+    return {**row, col: txt} if txt else row
 
 
 def digest_text(d: dict) -> str:
@@ -137,6 +256,8 @@ class Handler(BaseHTTPRequestHandler):
                 with d.lock:
                     rows = [{"key": r["_key"], "data": r, **d.row_state(r["_key"])} for r in d.rows]
                     spec = {k: v for k, v in d.spec.items()}
+                for r in rows:
+                    r["data"] = with_sorted_threads(spec, r["data"])
                 return self.send({"spec": spec, "rows": rows, "summary": d.summary()})
             if u.path == "/api/status":
                 return self.send({d.id: {k: v for k, v in d.summary().items() if k in

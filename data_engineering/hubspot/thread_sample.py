@@ -108,15 +108,36 @@ for _v in SUBTOPICS.values():
     _v.append("other")
 SIGNALS_V2 = ["complaint", "escalation_to_management", "praise", "add_staff", "replacement_staff", "reduce_staff",
               "price_or_cost_pushback", "payment_problem", "staff_performance_issue", "staff_attendance_issue",
-              "urgent_request", "staff_concern", "competitor_or_insourcing"]
+              "urgent_request", "staff_concern", "competitor_or_insourcing",
+              "notice_period_dispute"]   # notice_period_dispute: from b339 (user decision 2026-12-10)
 KEYS_V2 = ["th", "topic", "subtopic", "topic_2", "suggested_topic", "stage", "outcome", "signals", "evidence",
            "client_sentiment", "nature", "summary", "confidence"]
 # v2.1 (2026-12-03, after the 20-batch pilot): staff_involved (placeholders, resolved to emails / CSID
 # locally by merge), reduce_reason, the competitor_or_insourcing signal, and digest fixes (first + last
 # messages of long threads, "(time unknown)", "Cloudstaff staff?", a follow-up note on unanswered threads)
 KEYS_V21 = KEYS_V2 + ["staff_involved", "reduce_reason"]
+# resigned_not_replaced and service_or_billing_dissatisfaction added 2026-12-10 (user decision), from b339;
+# batches b000-b338 got their reasons relabelled with REASON_BRIEF (full_run.py reasons ...)
 REDUCE_REASONS = ["cost_or_budget", "staff_performance", "client_business_change", "work_ended", "restructure",
-                  "moving_to_competitor_or_inhouse", "not_stated", "other"]
+                  "moving_to_competitor_or_inhouse", "service_or_billing_dissatisfaction", "resigned_not_replaced",
+                  "not_stated", "other"]
+REDUCE_REASON_HELP = {
+    "cost_or_budget": "the client cites cost, budget or cash flow",
+    "staff_performance": "the client is unhappy with that staff member's work, conduct or attendance",
+    "client_business_change": "the client's own business changes: lost work, sold, closing, less demand",
+    "work_ended": "the project or piece of work is finished, or the role was only temporary",
+    "restructure": "the client reorganises its team or roles",
+    "moving_to_competitor_or_inhouse": "the work goes to another provider, in-house or onshore, or the client "
+                                       "hires the staff member directly",
+    "service_or_billing_dissatisfaction": "the client is unhappy with Cloudstaff itself (service, support, "
+                                          "responsiveness, invoices, charges, contract terms such as the notice "
+                                          "period), not with the staff member's own work",
+    "resigned_not_replaced": "a staff member resigned or left and the client chooses not to replace them, "
+                             "and gives no other reason",
+    "not_stated": "the thread does not say why",
+    "other": "a reason that fits none of the above",
+}
+REDUCE_REASON_TEXT = "\n".join(f"    - {k}: {v}" for k, v in REDUCE_REASON_HELP.items())
 PLACEHOLDER = re.compile(r"<(CS_STAFF|CS_PERSON)_\d+>")
 
 BRIEF_V2 = f"""# Brief v2.1: label an email thread between Cloudstaff and a client
@@ -184,14 +205,21 @@ Labels: one JSON object per thread, keys exactly as below.
     directly, says it will look elsewhere, or quotes a cheaper competitor to push back on price.
     NOT a prospect comparing vendors before signing, NOT a partner organisation, NOT a client moving its
     team FROM another provider TO Cloudstaff (that is a win, not a risk)
+  - notice_period_dispute: the client disputes, questions or pushes back on the notice period or the charges
+    for it (e.g. the 90-day billable notice when staff leave or are ended): asks to shorten or waive it,
+    refuses to pay it, or says it is unfair. NOT a plain question about a last day or notice date with no
+    pushback
 - "evidence": an object with one entry per signal in "signals": the signal -> a short quote (max 15 words)
   from the thread that shows it. {{}} when signals is empty
 - "staff_involved": list of the placeholders (<CS_STAFF_n> or <CS_PERSON_n>, exactly as written) of the
   OFFSHORE staff members this thread is about: being hired, replaced, ended, praised, complained about, on
   leave, getting a pay rise, etc. Not the account managers, recruiters or billing people who are just
   writing. [] if none, or if they appear only as a generic <PERSON>
-- "reduce_reason": when "reduce_staff" is in signals, why, one of {REDUCE_REASONS}
-  (not_stated if the thread does not say); otherwise null
+- "reduce_reason": when "reduce_staff" is in signals, why, one of {REDUCE_REASONS}; otherwise null.
+  The client's own stated reason wins: use resigned_not_replaced only when no other reason is given, and
+  not_stated only when the thread gives no reason at all. A bare "business reasons" or "business decision"
+  (or that tick-box on a disengagement form) with nothing more is not_stated.
+{REDUCE_REASON_TEXT}
 - "client_sentiment": the client's tone overall, one of {SENTIMENT}
 - "nature": what kind of conversation this really is, one of {NATURE}
   (staff_member_writing = the offshore staff member is writing, often as "Cloudstaff staff")

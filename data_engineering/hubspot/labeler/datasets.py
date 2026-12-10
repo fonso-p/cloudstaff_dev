@@ -81,6 +81,7 @@ SIGNAL_HELP = {
     "replacement_staff": "hiring someone to replace a staff member who left or is leaving",
     "reduce_staff": "the client ends, cuts or won't replace staff, or ends the contract: headcount goes down",
     "competitor_or_insourcing": "work is leaving or may leave Cloudstaff: another provider, in-house, direct hire, cheaper quote",
+    "notice_period_dispute": "the client disputes or pushes back on the notice period or its charges (e.g. 90-day notice)",
     "payment_problem": "invoice overdue, payment failed or bounced, suspension for non-payment",
     "price_or_cost_pushback": "the client questions or resists price, rates, a pay rise cost or fees",
     "staff_performance_issue": "concern about a staff member's work quality or conduct",
@@ -90,8 +91,6 @@ SIGNAL_HELP = {
     "staff_attendance_issue": "concern about absence, lateness, unplanned leave or outages",
     "urgent_request": "the client marks something as urgent / ASAP / today",
 }
-REDUCE_HELP = {"moving_to_competitor_or_inhouse": "another provider, in-house, or hiring the staff directly",
-               "not_stated": "the thread doesn't say why"}
 
 
 def opts(values, help: dict | None = None) -> list[dict]:
@@ -166,7 +165,7 @@ def staff_mentions() -> dict:
 
 
 def thread_validation() -> dict:
-    from thread_sample import OUTCOMES, REDUCE_REASONS, SENTIMENT, TOPICS
+    from thread_sample import OUTCOMES, REDUCE_REASON_HELP, REDUCE_REASONS, SENTIMENT, TOPICS
     from validate import CHECK_SIGNALS, OUTCOME_MEANING
     return {
         "id": "threads", "title": "Thread labels",
@@ -188,7 +187,7 @@ def thread_validation() -> dict:
             {"type": "flags", "cols": CHECK_SIGNALS, "label": "Which of these does the thread show?", "required": True,
              "options": [{"value": s, "help": SIGNAL_HELP.get(s, "")} for s in CHECK_SIGNALS]},
             {"type": "choice", "col": "reduce_reason", "label": "Why is staff being reduced?", "required": True,
-             "when": {"reduce_staff": ["Y"]}, "options": opts(REDUCE_REASONS, REDUCE_HELP)},
+             "when": {"reduce_staff": ["Y"]}, "options": opts(REDUCE_REASONS, REDUCE_REASON_HELP)},
             {"type": "text", "col": "notes", "label": "Notes (optional)"},
         ],
         "reveal_sheet": {"sheet": "model", "key": "th"},

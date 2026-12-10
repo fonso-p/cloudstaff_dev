@@ -33,7 +33,10 @@ If a workbook doesn't exist yet, the home page shows the command that creates it
   - Type a shortcode or a client name. The list suggests matches from MyStaff.
   - Enter on an empty box takes the name-match suggestion.
   - `x` means not a client.
-- **Show the whole thread** (button, or key T): every message of the thread, untrimmed, oldest first, from `work/pipeline/signals/message_signals.parquet`. Each message shows only its own new words, without the quoted history.
+- **Show the whole thread** (button, or key T): every message of the thread, untrimmed, from `work/pipeline/signals/message_signals.parquet`. Each message shows only its own new words, without the quoted history.
+  - Messages are in date order, oldest first, by UTC time: the same times the full run's digests show from b279 (`signals.message_utc`). "(approx.)" means the sender's time zone was guessed. A message with only a date sorts at the start of that day, or right after the message before it when that one is on the same day. Loading the first thread takes a few seconds longer while the times are worked out.
+  - The thread text shown on each row of Thread labels and Thread review (the LLM run's digest, copied into the workbook when it was built) is shown the same way: UTC times, date order, so it matches what the agents read from b279. The workbook's own `thread` column is left as it is.
+- **After changing the tool's code, restart it:** close the black window, then double-click the .cmd. Double-clicking while it's still running only opens the page again.
   - The message being judged is highlighted, and the page scrolls to it. For staff mentions, the name is also marked in yellow wherever it appears.
   - The thread stays open as you move through rows. Press T again to hide it.
   - It's available on every dataset except domains.

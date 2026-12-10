@@ -4,7 +4,7 @@ This file is for a new Claude session continuing this work. Read it first, then 
 
 ## Where things stand (2026-12-07)
 
-- **Full LLM labelling run:** 279 of 443 batches done (12,555 of 19,907 threads), 0 invalid. Next batch is b279. Carry on with `FULL_RUN.md` (runbook and status log). Run more waves only when the user asks.
+- **Full LLM labelling run:** 339 of 443 batches done (15,255 of 19,907 threads), 0 invalid. Next batch is b339. From b339 the brief has two more reduce_reason values (resigned_not_replaced, service_or_billing_dissatisfaction), a bare "business reasons" counts as not_stated, and there is a new `notice_period_dispute` signal (not backfilled). The reasons of all 676 reduce_staff threads in b000–b338 were re-checked on original text and applied (2026-12-10); see "Re-checking reduce_reason" in FULL_RUN.md. `labels.parquet` is current as of b338. Carry on with `FULL_RUN.md` (runbook and status log). Run more waves only when the user asks.
 - **Client Thread Explorer:** rebuilt 2026-12-07 with the LLM labels. A **Show labels** button puts each thread's labels beside the conversation. See `explorer/README.md`.
 - **Hand labelling (2026-12-07):** use the HubSpot labeller (`labeler/`, double-click `Label HubSpot data.cmd`; see `labeler/README.md`). It covers the complaints, staff-mention and thread validation samples, the unmatched domains, and `Thread review - Competitor flags.xlsx` (the 9 "worth a look" threads). Labels are kept in OneDrive `Hubspot email analysis/labels/` and copied into each workbook.
 - **After the run:** `ML_TRANSITION_PLAN.md` is the plan for moving to ML classifiers, with the LLM kept for the ambiguous labels and rare churn signals. It includes a first baseline on the labels so far.
@@ -29,7 +29,8 @@ This file is for a new Claude session continuing this work. Read it first, then 
   - **Precision:** reading a sample, about 27 of 30 body/greeting name links were right. A 238-row hand-check sample (`Staff mentions - validation sample.xlsx`) is not scored yet.
   - **Run:** about 3.5 min. Output goes to `work/pipeline/staff_mentions/`, local only. `--sample-only` rebuilds just the hand-check workbook.
 - `pasted.py` (2026-12-08): finds Cloudstaff emails pasted or forwarded inside a non-Cloudstaff sender's message, with no reply header for threads.py to split on. From b279, `full_run.py wave` marks them in the digests and the brief says they aren't the sender's words. `signals.py` drops them from `own` on its next rebuild (not re-run yet), and `staff_mentions.py` drops them now. See the FULL_RUN.md log.
-- **Uncommitted:** `pasted.py`, `staff_mentions.py`, the explorer changes (`prep_explorer.py`, `explorer_template.html`, `explorer/README.md`), the two new scripts, and these doc updates. Commit only when the user asks.
+- **UTC times (2026-12-08):** `signals.message_utc()` gives each message a UTC time, using each quoter's time zone learned from the data instead of assuming Manila for all of Cloudstaff. From b279, `full_run.py wave` shows times in UTC ("(approx.)" where the time zone was guessed) and sorts each thread by them. Each message keeps `n`, its index.parquet position. The reply-time figures in `signals.py` still use the old Manila rule; switch them at the next rebuild.
+- **Committed and pushed** to branch `ub-reason-llm-spotchecks` (2026-12-08, commit `2f1fe90`): everything above, plus `labeler/`. Commit only when the user asks.
 
 The rest of this file is the background up to 2026-12-03. Where it conflicts with the above or with `FULL_RUN.md`, those are newer.
 
