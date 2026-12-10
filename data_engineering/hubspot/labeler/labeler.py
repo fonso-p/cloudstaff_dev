@@ -48,7 +48,6 @@ PARTY = {"client": "client", "cloudstaff": "Cloudstaff", "cs_staff": "Cloudstaff
 
 UTC = {}
 UTC_LOCK = threading.Lock()
-DAY_NS = 86_400 * 10**9
 
 
 def utc_times():
@@ -67,44 +66,44 @@ def utc_times():
 
 
 def utc_order(m):
-    """Add `utc`, `approx` and a sort key `t` to messages already in thread/pos order, as in the full run's
-    digests from b279. A message with no UTC time (date only, or no time) sorts at the start of its day,
-    or right after the message it followed when that one is on the same day."""
+    """Add `utc` and `approx` to messages already in thread/pos order and put each thread oldest first:
+    reply links (who quotes whom, msg_order.py) first, then UTC time; a message with no UTC time uses its
+    logged time or the start of its day, never before the message it replies to."""
     import numpy as np
     import pandas as pd
+    from msg_order import order
     u = utc_times()
     if u is not None:
         m = m.join(u[["utc", "approx"]], on="mkey")
     else:
         m["utc"], m["approx"] = pd.NaT, False
     m["approx"] = m.approx.fillna(False).astype(bool)
-    utc = m.utc.to_numpy("datetime64[ns]").astype("int64")
+    lk = links()
     has = m.utc.notna().to_numpy()
-    day = m.sent.dt.normalize().to_numpy("datetime64[ns]").astype("int64")
-    day_ok = m.sent.notna().to_numpy()
-    th = m.thread_id.to_numpy()
-    t = np.empty(len(m), dtype="int64")
-    last, prev_th = None, None
-    for i in range(len(m)):
-        if th[i] != prev_th:
-            last, prev_th = None, th[i]
-        if has[i]:
-            v = utc[i]
-        elif day_ok[i]:
-            same_day = last is not None and day[i] <= last < day[i] + DAY_NS
-            v = last if same_day else day[i]
-        else:
-            v = last if last is not None else -1
-        t[i] = last = v
-    m["t"] = t
-    return m.sort_values(["thread_id", "t", "pos"], kind="stable").reset_index(drop=True)
+    utc = m.utc.to_numpy("datetime64[ns]").astype("int64")
+    only_day = m.sent_is_date_only.fillna(False).astype(bool).to_numpy()
+    sent = m.sent.where(~only_day, m.sent.dt.normalize()).to_numpy("datetime64[ns]").astype("int64")
+    sent_ok = m.sent.notna().to_numpy()
+    t = [int(utc[i]) if has[i] else (int(sent[i]) if sent_ok[i] else None) for i in range(len(m))]
+    keys = m.mkey.tolist()
+    perm = []
+    for _, ix in m.groupby("thread_id", sort=True).indices.items():
+        ix = list(ix)
+        sub = order([keys[i] for i in ix], [t[i] for i in ix], [not has[i] for i in ix], lk)
+        perm.extend(ix[j] for j in sub)
+    m = m.iloc[np.array(perm, dtype=int)].reset_index(drop=True)
+    # a UTC time earlier than a message placed above it: the reply links outrank that time
+    before = m.groupby("thread_id").utc.cummax().groupby(m.thread_id).shift(1)
+    m["reordered"] = (m.utc < before).fillna(False)
+    return m
 
 
 def whole_thread(th: int, mark: str = "") -> str | None:
-    """Every message of the thread, untrimmed, oldest first by UTC time, each with only its own new words
+    """Every message of the thread, untrimmed, oldest first (reply links, then UTC time), each with only its own new words
     (quoted history stripped), from the pipeline's message_signals.parquet. The message with key `mark` is
     flagged with ▶. Falls back to the LLM run's digest when that file is missing."""
     import pandas as pd
+    from msg_order import REORDERED
     with INDEX_LOCK:
         if not MSGS and MESSAGES.exists():
             m = pd.read_parquet(MESSAGES, columns=["thread_id", "pos", "mkey", "sent", "sent_is_date_only", "party",
@@ -121,7 +120,8 @@ def whole_thread(th: int, mark: str = "") -> str | None:
     out = [f"SUBJECT: {subjects}\nMESSAGES: {len(g)}\n"]
     for r in g.itertuples():
         if pd.notna(r.utc):
-            when = r.utc.strftime("%Y-%m-%d %H:%M UTC") + (" (approx.)" if r.approx else "")
+            when = r.utc.strftime("%Y-%m-%d %H:%M UTC") + (" (approx.)" if r.approx else "") \
+                + (REORDERED if r.reordered else "")
         elif pd.isna(r.sent):
             when = "(time unknown)"
         else:
@@ -154,37 +154,23 @@ def digest_dict(th: int) -> dict | None:
     return json.loads(line) if line else None
 
 
-def sort_digest(msgs: list[dict]) -> list[dict]:
-    """Sort digest messages by `_t` (UTC), separately before and after the "[... N not shown]" marker.
-    A message with no UTC time sorts at the start of its day, or right after the message it followed when
-    that one is on the same day."""
-    import pandas as pd
-
-    def part(ms):
-        last, keyed = None, []
-        for j, m in enumerate(ms):
-            t = m.pop("_t", None)
-            if t is None:
-                try:
-                    day = pd.Timestamp(m.get("when", "")[:10]).value
-                except ValueError:
-                    day = None
-                if day is not None:
-                    t = last if last is not None and day <= last < day + DAY_NS else day
-                else:
-                    t = last if last is not None else -1
-            last = t
-            keyed.append((t, j, m))
-        return [m for *_, m in sorted(keyed, key=lambda x: (x[0], x[1]))]
-    cut = next((j for j, m in enumerate(msgs) if not m.get("from")), None)
-    if cut is None:
-        return part(msgs)
-    return part(msgs[:cut]) + [msgs[cut]] + part(msgs[cut + 1:])
+def links() -> dict:
+    """Reply links (mkey -> mkeys it replies to), loaded once; empty when they can't be loaded."""
+    with UTC_LOCK:
+        if "links" not in UTC:
+            try:
+                from msg_order import reply_links
+                UTC["links"] = reply_links(MESSAGES.parent.parent)
+            except Exception as e:  # noqa: BLE001 - fall back to times only
+                print(f"Reply links not available ({e}); ordering by time only")
+                UTC["links"] = {}
+        return UTC["links"]
 
 
 def run_digest(th: int) -> str | None:
-    """The LLM run's digest of the thread, with times in UTC and messages in date order (as staged from b279)."""
+    """The LLM run's digest of the thread, with times in UTC, ordered by reply links and then time."""
     import pandas as pd
+    from msg_order import sort_digest
     d = digest_dict(th)
     if d is None:
         return None
@@ -194,12 +180,13 @@ def run_digest(th: int) -> str | None:
             continue
         k = keys[i] if i < len(keys) else None
         i += 1
+        m["_key"] = k
         if u is not None and k in u.index and "time unknown" not in (m.get("when") or ""):
             t, approx = u.at[k, "utc"], u.at[k, "approx"]
             if pd.notna(t):
                 m["when"] = f"{t:%Y-%m-%d %H:%M} UTC" + (" (approx.)" if pd.notna(approx) and bool(approx) else "")
                 m["_t"] = t.value
-    d["messages"] = sort_digest(d["messages"])
+    d["messages"] = sort_digest(d["messages"], links())
     return digest_text(d)
 
 

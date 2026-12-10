@@ -10,9 +10,11 @@ the original text from `original/` (user decision 2026-12-04). See FULL_RUN.md f
     python full_run.py prompt  --batch b123           the agent prompt for one batch
     python full_run.py repair [--run <dir>]           snap near-miss subtopics to the valid list (logged);
                                                       run before `wave`, which relabels invalid batches
-    python full_run.py reasons stage|status|prompt|apply  re-check reduce_reason on reduce_staff threads
-                              [--upto b338] [--batch r00] labelled before the reason list grew (2026-12-10);
-                                                      in reasons/, applied to out/ with a log (reasons.log)
+    python full_run.py recheck reasons|praise stage|status|prompt|apply   relabel one field on the
+                              [--upto b338] [--batch r00]  reduce_staff (reduce_reason) or praise (praise_target)
+                                                      threads labelled before the brief changed (2026-12-10);
+                                                      in reasons/ or praise/, applied to out/ with a log.
+                                                      `reasons <action>` = `recheck reasons <action>`
 
 <dir> defaults to OneDrive `Hubspot email analysis/work/full_run`. Thread data for scrubbing comes from
 the sibling `pipeline/` folder.
@@ -32,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "explorer"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _xl import DATA_DIR  # noqa: E402
-from thread_sample import validate  # noqa: E402
+from thread_sample import PRAISE_FROM, SIGNAL_EMAILS_FROM, validate  # noqa: E402
 
 RUN = DATA_DIR / "Hubspot email analysis" / "work" / "full_run"
 
@@ -50,15 +52,17 @@ Check before finishing:
 - each `subtopic` belongs to its topic's list
 - each `evidence` key appears in `signals`
 - each evidence quote is copied verbatim from the thread
+- each `signal_emails` key appears in `signals`, and each of its quotes is copied verbatim from the message with that `n`
 
 Reply with just the line count and any threads you were unsure about (by th)."""
 
-# Re-check of reduce_reason on threads labelled before the reason list grew (2026-12-10, user decision):
-# only threads with reduce_staff, blind to the old reason, same text the first agent read.
-REASONS_PROMPT = """You are labelling email threads for a data-analysis project. Folder (Windows path):
-{folder}\\reasons
+# Re-checks (2026-12-10, user decisions): one field relabelled on the threads of b000-b338 that carry a signal,
+# blind to the old value, on original text. reasons = reduce_reason on reduce_staff threads (the reason list
+# grew); praise = praise_target on praise threads (a new field). See RECHECKS below.
+RECHECK_PROMPT = """You are labelling email threads for a data-analysis project. Folder (Windows path):
+{folder}\\{dir}
 
-1. Read `brief_reasons.md` in that folder. It defines the one label and the exact output format.
+1. Read `brief_{kind}.md` in that folder. It defines the one label and the exact output format.
 2. Read `in\\{b}.jsonl`: one thread per line, usually 45. Read each thread in full yourself and judge it by its content. Do not write a script or use keyword rules to assign labels.
 3. Write your labels to `out\\{b}.jsonl`: one JSON object per input thread, in the same order, with exactly the keys the brief lists. Write the one file directly. Do not leave part files or helper scripts in the folder.
 4. Read only those two input files. Do not open other folders or files.
@@ -66,8 +70,7 @@ REASONS_PROMPT = """You are labelling email threads for a data-analysis project.
 Check before finishing:
 - every line parses as JSON
 - the line count equals the input's thread count
-- each `reduce_reason` is one of the brief's values
-- each `reason_quote` is copied verbatim from the thread (null only for not_stated)
+- each `{field}` is one of the brief's values{quote_check}
 
 Reply with just the line count and any threads you were unsure about (by th)."""
 
@@ -96,7 +99,10 @@ def batch_state(run: Path) -> dict[str, str]:
                     ok = False
                     break
                 recs.append(d)
-                ok &= not validate(d)
+                # from PRAISE_FROM on, every record must carry praise_target (null when no praise)
+                # and from SIGNAL_EMAILS_FROM on, signal_emails ({} when no signals)
+                ok &= not validate(d) and (int(b[1:]) < PRAISE_FROM or "praise_target" in d) and (
+                    int(b[1:]) < SIGNAL_EMAILS_FROM or "signal_emails" in d)
             ins = [json.loads(l)["th"] for l in open(p, encoding="utf-8") if l.strip()]
             ok &= len(recs) == n_in and [r.get("th") for r in recs] == ins
             out[b] = "done" if ok else "invalid"
@@ -165,9 +171,10 @@ def stage_original(run: Path, batches: list[str], out_dir: Path | None = None) -
     ix["email"] = ix.mkey.map(mail)
     by_th = {th: list(g.sort_values("msg_no").email) for th, g in ix.groupby("th")}
     keys_by_th = {th: list(g.sort_values("msg_no").mkey) for th, g in ix.groupby("th")}
-    from pasted import mark_pasted
+    from msg_order import reply_links
     from signals import message_utc
     utc = message_utc(run.parent / "pipeline")
+    links = reply_links(run.parent / "pipeline")
     n = got = pasted = moved = shown_utc = 0
     for b in batches:
         lines = []
@@ -175,35 +182,8 @@ def stage_original(run: Path, batches: list[str], out_dir: Path | None = None) -
             if not l.strip():
                 continue
             d = json.loads(l)
-            em = iter(by_th.get(d["th"], []))
-            keys = keys_by_th.get(d["th"], [])
-            i = 0
-            for m in d["messages"]:
-                if not m["from"]:
-                    continue
-                # times in UTC (from b279): local header times mix the quoters' time zones. `n` is the
-                # message's position before sorting, which index.parquet's msg_no refers to
-                m["n"] = i
-                k = keys[i] if i < len(keys) else None
-                i += 1
-                if k in utc.index and "time unknown" not in m["when"]:
-                    u, approx = utc.at[k, "utc"], utc.at[k, "approx"]
-                    m["when"] = f"{u:%Y-%m-%d %H:%M} UTC" + (" (approx.)" if approx else "")
-                    m["_t"] = u.value
-                    shown_utc += 1
-                # Cloudstaff emails pasted or forwarded inside a non-Cloudstaff sender's message (from b279)
-                if not m["from"].lower().startswith("cloudstaff"):
-                    m["text"], k = mark_pasted(m["text"])
-                    pasted += k
-                e = next(em, None)
-                n += 1
-                if isinstance(e, str) and "@" in e:
-                    got += 1
-                    if e.lower() not in m["from"].lower():
-                        m["from"] = f"{m['from']} <{e}>"
-            before = [m.get("n") for m in d["messages"]]
-            d["messages"] = sort_by_utc(d["messages"])
-            moved += before != [m.get("n") for m in d["messages"]]
+            c = enrich_thread(d, keys_by_th.get(d["th"], []), by_th.get(d["th"], []), utc, links)
+            n, got, pasted, moved, shown_utc = n + c[0], got + c[1], pasted + c[2], moved + c[3], shown_utc + c[4]
             lines.append(json.dumps(d, ensure_ascii=False))
         (dest / f"{b}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"staged {len(batches)} batch(es) as original text in {dest.name}/; sender email on {got:,} of {n:,} messages; "
@@ -211,29 +191,42 @@ def stage_original(run: Path, batches: list[str], out_dir: Path | None = None) -
           f"{moved:,} thread(s) re-ordered")
 
 
-def sort_by_utc(msgs: list[dict]) -> list[dict]:
-    """Sort a digest's messages by UTC time, separately before and after the "[... N not shown]" marker.
-    A message with only a date sorts at the start of that day, or right after the message it followed
-    when that one is on the same day."""
-    import pandas as pd
-
-    def part(ms: list[dict]) -> list[dict]:
-        last, keyed = None, []
-        for j, m in enumerate(ms):
-            t = m.pop("_t", None)
-            if t is None:
-                try:
-                    day = pd.Timestamp(m.get("when", "")[:10]).value
-                except ValueError:
-                    day = None
-                t = max(x for x in (last, day, -1) if x is not None)
-            last = t
-            keyed.append((t, j, m))
-        return [m for *_, m in sorted(keyed, key=lambda x: (x[0], x[1]))]
-    cut = next((j for j, m in enumerate(msgs) if not m.get("from")), None)
-    if cut is None:
-        return part(msgs)
-    return part(msgs[:cut]) + [msgs[cut]] + part(msgs[cut + 1:])
+def enrich_thread(d: dict, keys: list, emails: list, utc, links: dict) -> tuple[int, int, int, int, int]:
+    """Stage one digest in place, as from b279/b369: sender email on each `from`, UTC times, pasted
+    Cloudstaff blocks marked, `n` = position before sorting (index.parquet's msg_no), messages ordered by
+    reply links then time. keys/emails: the digest messages' mkeys and sender addresses, in digest order.
+    Returns (messages, with email, pasted blocks, re-ordered 0/1, with UTC time)."""
+    from msg_order import sort_digest
+    from pasted import mark_pasted
+    em = iter(emails)
+    n = got = pasted = shown_utc = 0
+    i = 0
+    for m in d["messages"]:
+        if not m["from"]:
+            continue
+        m["n"] = i
+        k = keys[i] if i < len(keys) else None
+        i += 1
+        m["_key"] = k
+        if k in utc.index and "time unknown" not in m["when"]:
+            u, approx = utc.at[k, "utc"], utc.at[k, "approx"]
+            m["when"] = f"{u:%Y-%m-%d %H:%M} UTC" + (" (approx.)" if approx else "")
+            m["_t"] = u.value
+            shown_utc += 1
+        # Cloudstaff emails pasted or forwarded inside a non-Cloudstaff sender's message (from b279)
+        if not m["from"].lower().startswith("cloudstaff"):
+            m["text"], k2 = mark_pasted(m["text"])
+            pasted += k2
+        e = next(em, None)
+        n += 1
+        if isinstance(e, str) and "@" in e:
+            got += 1
+            if e.lower() not in m["from"].lower():
+                m["from"] = f"{m['from']} <{e}>"
+    before = [m.get("n") for m in d["messages"]]
+    # oldest first: reply links (who quotes whom) first, then UTC time (from b369; b279-b368 by time only)
+    d["messages"] = sort_digest(d["messages"], links)
+    return n, got, pasted, int(before != [m.get("n") for m in d["messages"]]), shown_utc
 
 
 def repair(args) -> None:
@@ -288,25 +281,25 @@ def prompt(args) -> None:
                         brief="brief_original.md" if sub == "original" else "brief.md"))
 
 
-REASON_KEYS = ["th", "reduce_reason", "reason_quote", "confidence"]
+_CONTEXT = """Cloudstaff places offshore staff (mostly in the Philippines) with client businesses. Each input line is ONE
+email thread rebuilt from logged emails: `messages` lists the messages with who wrote each one (`from`) and
+the text. Some threads have a "note" about what happened outside the thread. Ignore any `n` field.
+
+- `from` shows the sender's display name and, when logged, their email address in <...>. Times are UTC
+  ("(approx.)" where the sender's time zone was guessed).
+- Text inside a "[Pasted Cloudstaff email ...]" or "[This text carries a Cloudstaff signature ...]" marker
+  was written by Cloudstaff, not by the sender. Never take it as the client's words."""
 
 
 def reason_brief() -> str:
     from thread_sample import REDUCE_REASON_TEXT, REDUCE_REASONS
     return f"""# Brief: why is the client reducing staff? (re-check, 2026-12-10)
 
-Cloudstaff places offshore staff (mostly in the Philippines) with client businesses. Each input line is ONE
-email thread rebuilt from logged emails: `messages` lists the messages with who wrote each one (`from`) and
-the text. Some threads have a "note" about what happened outside the thread. Ignore any `n` field.
+{_CONTEXT}
 
 Every thread here was already judged to show reduce_staff: the client ends, cuts or will not replace staff,
 or ends / will not renew the contract, so headcount goes down. Do not re-judge that. Your only job is to say
 WHY, from what the thread says.
-
-- `from` shows the sender's display name and, when logged, their email address in <...>. Times are UTC
-  ("(approx.)" where the sender's time zone was guessed).
-- Text inside a "[Pasted Cloudstaff email ...]" or "[This text carries a Cloudstaff signature ...]" marker
-  was written by Cloudstaff, not by the sender. Never take it as the client's words.
 
 Output: one JSON object per input thread, one per line, in the input order, with exactly these keys:
 - "th": copied from the input
@@ -323,6 +316,43 @@ Output: one JSON object per input thread, one per line, in the input order, with
 """
 
 
+def praise_brief() -> str:
+    from thread_sample import PRAISE_TARGETS
+    return f"""# Brief: who is the client praising? (re-check, 2026-12-10)
+
+{_CONTEXT}
+
+Every thread here was already judged to show praise: the client praises Cloudstaff or a staff member. Do not
+re-judge that. Your only job is to say WHO is praised, from what the thread says.
+
+Output: one JSON object per input thread, one per line, in the input order, with exactly these keys:
+- "th": copied from the input
+- "praise_target": one of {PRAISE_TARGETS}
+  - staff: the offshore staff member(s) placed with the client: their work, attitude, progress. This includes
+    a client recognising a staff member's hard work when approving a pay rise or bonus
+  - cloudstaff: Cloudstaff itself: the account manager, recruiter, IT, HR, billing or the service as a whole
+  - both: the thread praises a staff member and Cloudstaff
+- "confidence": 0-1
+"""
+
+
+# kind -> how one re-check works. prefix: its batch ids (r00, p00, ...); quote: a key whose text must be found
+# verbatim in the thread (None: no quote asked); null_ok: the value for which the quote may be null
+RECHECKS = {
+    "reasons": {"dir": "reasons", "signal": "reduce_staff", "field": "reduce_reason", "prefix": "r",
+                "keys": ["th", "reduce_reason", "reason_quote", "confidence"], "quote": "reason_quote",
+                "null_ok": "not_stated", "brief": reason_brief, "values": "REDUCE_REASONS"},
+    "praise": {"dir": "praise", "signal": "praise", "field": "praise_target", "prefix": "p",
+               "keys": ["th", "praise_target", "confidence"], "quote": None, "null_ok": None,
+               "brief": praise_brief, "values": "PRAISE_TARGETS"},
+}
+
+
+def _values(spec) -> list[str]:
+    import thread_sample
+    return getattr(thread_sample, spec["values"])
+
+
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip().lower()
 
@@ -334,47 +364,48 @@ def _thread_text(line: str) -> str:
     return _norm(" \n ".join(parts))
 
 
-def reasons(args) -> None:
-    rd = args.run / "reasons"
-    {"stage": reasons_stage, "status": reasons_status, "prompt": reasons_prompt,
-     "apply": reasons_apply}[args.action](args, rd)
+def recheck(args) -> None:
+    spec = RECHECKS[args.kind]
+    rd = args.run / spec["dir"]
+    {"stage": recheck_stage, "status": recheck_status, "prompt": recheck_prompt,
+     "apply": recheck_apply}[args.action](args, spec, rd)
 
 
-def reasons_stage(args, rd: Path) -> None:
+def recheck_stage(args, spec, rd: Path) -> None:
     if (rd / "manifest.json").exists() and not args.force:
         sys.exit(f"{rd} is already staged (use --force to rebuild it, which drops nothing in out/)")
     hi = int(args.upto.lstrip("b"))
     # original text for every thread (user decision 2026-12-10): batches labelled on scrubbed text
-    # (b000-b119) are staged as original text into reasons/src/, leaving the main run's files alone
+    # (b000-b119) are staged as original text into <dir>/src/, leaving the main run's files alone
     done = [p.stem for p in sorted((args.run / "out").glob("b*.jsonl")) if int(p.stem[1:]) <= hi]
     scrubbed = [b for b in done if staged_file(args.run, b).parent.name == "scrubbed"]
     if scrubbed:
         stage_original(args.run, scrubbed, out_dir=rd / "src")
-    old_in = {p.stem: p.read_text(encoding="utf-8") for p in (rd / "in").glob("r*.jsonl")}
+    old_in = {p.stem: p.read_text(encoding="utf-8") for p in (rd / "in").glob(f"{spec['prefix']}*.jsonl")}
     items = []   # (source batch, thread line)
-    for p in sorted((args.run / "out").glob("b*.jsonl")):
-        if int(p.stem[1:]) > hi:
-            continue
-        src = rd / "src" / p.name if p.stem in scrubbed else staged_file(args.run, p.stem)
+    for b in done:
+        p = args.run / "out" / f"{b}.jsonl"
+        src = rd / "src" / p.name if b in scrubbed else staged_file(args.run, b)
         lines = {json.loads(l)["th"]: l.rstrip("\n") for l in open(src, encoding="utf-8") if l.strip()}
         for l in open(p, encoding="utf-8"):
             if l.strip():
                 d = json.loads(l)
-                if "reduce_staff" in (d.get("signals") or []):
-                    items.append((p.stem, lines[d["th"]]))
+                if spec["signal"] in (d.get("signals") or []):
+                    items.append((b, lines[d["th"]]))
     (rd / "in").mkdir(parents=True, exist_ok=True)
     (rd / "out").mkdir(exist_ok=True)
     manifest = {}
     for i in range(0, len(items), 45):
-        r = f"r{i // 45:02d}"
+        r = f"{spec['prefix']}{i // 45:02d}"
         chunk = items[i:i + 45]
         (rd / "in" / f"{r}.jsonl").write_text("\n".join(l for _, l in chunk) + "\n", encoding="utf-8")
         for b, l in chunk:
             manifest[str(json.loads(l)["th"])] = {"batch": b, "r": r}
     (rd / "manifest.json").write_text(json.dumps({"upto": args.upto, "threads": manifest}, indent=1), encoding="utf-8")
-    (rd / "brief_reasons.md").write_text(reason_brief(), encoding="utf-8")
+    (rd / f"brief_{args.kind}.md").write_text(spec["brief"](), encoding="utf-8")
     n_r = (len(items) + 44) // 45
-    print(f"staged {len(items)} reduce_staff threads from b000-{args.upto} in {n_r} batches (r00-r{n_r - 1:02d})")
+    print(f"staged {len(items)} {spec['signal']} threads from b000-{args.upto} in {n_r} batches "
+          f"({spec['prefix']}00-{spec['prefix']}{n_r - 1:02d})")
     # a batch whose input changed must be relabelled: its old output is kept in out_scrubbed/ for comparison
     for r, txt in sorted(old_in.items()):
         o = rd / "out" / f"{r}.jsonl"
@@ -384,9 +415,9 @@ def reasons_stage(args, rd: Path) -> None:
             print(f"  {r}: input changed; old output moved to out_scrubbed/, relabel it")
 
 
-def _reason_check(rd: Path, r: str) -> tuple[str, list[str]]:
+def _recheck_check(spec, rd: Path, r: str) -> tuple[str, list[str]]:
     """done | invalid | waiting, plus notes (schema errors, or quotes not found verbatim)."""
-    from thread_sample import REDUCE_REASONS
+    values, keys, f, q = _values(spec), spec["keys"], spec["field"], spec["quote"]
     o = rd / "out" / f"{r}.jsonl"
     if not o.exists():
         return "waiting", []
@@ -404,49 +435,52 @@ def _reason_check(rd: Path, r: str) -> tuple[str, list[str]]:
         return "invalid", ["th order or count differs from the input"]
     misses = []
     for d in recs:
-        if set(d) != set(REASON_KEYS):
-            errs.append(f"th {d['th']}: keys {sorted(set(d) ^ set(REASON_KEYS))}")
-        elif d["reduce_reason"] not in REDUCE_REASONS:
-            errs.append(f"th {d['th']}: reduce_reason {d['reduce_reason']!r}")
-        elif d["reason_quote"] is None and d["reduce_reason"] != "not_stated":
-            errs.append(f"th {d['th']}: reason_quote missing")
-        elif d["reason_quote"] and _norm(d["reason_quote"]) not in texts[d["th"]]:
+        if set(d) != set(keys):
+            errs.append(f"th {d['th']}: keys {sorted(set(d) ^ set(keys))}")
+        elif d[f] not in values:
+            errs.append(f"th {d['th']}: {f} {d[f]!r}")
+        elif q and d[q] is None and d[f] != spec["null_ok"]:
+            errs.append(f"th {d['th']}: {q} missing")
+        elif q and d[q] and _norm(d[q]) not in texts[d["th"]]:
             misses.append(f"th {d['th']}: quote not found verbatim")
     return ("invalid" if errs else "done"), errs + misses
 
 
-def reasons_status(args, rd: Path) -> None:
-    rs = sorted(p.stem for p in (rd / "in").glob("r*.jsonl"))
-    st = {r: _reason_check(rd, r) for r in rs}
+def recheck_status(args, spec, rd: Path) -> None:
+    rs = sorted(p.stem for p in (rd / "in").glob(f"{spec['prefix']}*.jsonl"))
+    st = {r: _recheck_check(spec, rd, r) for r in rs}
     counts = {k: sum(v[0] == k for v in st.values()) for k in ("done", "invalid", "waiting")}
-    print(f"{rd}\n{len(rs)} reason batches: {counts}")
+    print(f"{rd}\n{len(rs)} {args.kind} batches: {counts}")
     for r, (s, notes) in st.items():
         for n in notes:
             print(f"  {r} ({s}): {n}")
-    stray = [p.name for p in (rd / "out").glob("*") if not re.fullmatch(r"r\d+\.jsonl", p.name)]
+    stray = [p.name for p in (rd / "out").glob("*") if not re.fullmatch(rf"{spec['prefix']}\d+\.jsonl", p.name)]
     if stray:
-        print("  stray files in reasons/out/:", stray)
+        print(f"  stray files in {spec['dir']}/out/:", stray)
 
 
-def reasons_prompt(args, rd: Path) -> None:
-    print(REASONS_PROMPT.format(folder=str(args.run), b=args.batch))
+def recheck_prompt(args, spec, rd: Path) -> None:
+    qc = f"\n- each `{spec['quote']}` is copied verbatim from the thread (null only for {spec['null_ok']})" if spec["quote"] else ""
+    print(RECHECK_PROMPT.format(folder=str(args.run), dir=spec["dir"], kind=args.kind, b=args.batch,
+                                field=spec["field"], quote_check=qc))
 
 
-def reasons_apply(args, rd: Path) -> None:
-    """Write the re-checked reasons into out/bNNN.jsonl. Every change is logged (old -> new) to reasons.log
+def recheck_apply(args, spec, rd: Path) -> None:
+    """Write the re-checked values into out/bNNN.jsonl. Every change is logged (old -> new) to <kind>.log
     so the earlier values can be put back. Only batches that pass the check are applied."""
+    f, sig = spec["field"], spec["signal"]
     man = json.loads((rd / "manifest.json").read_text(encoding="utf-8"))["threads"]
     new = {}
-    for p in sorted((rd / "out").glob("r*.jsonl")):
-        if _reason_check(rd, p.stem)[0] == "done":
+    for p in sorted((rd / "out").glob(f"{spec['prefix']}*.jsonl")):
+        if _recheck_check(spec, rd, p.stem)[0] == "done":
             for l in open(p, encoding="utf-8-sig"):
                 if l.strip():
                     d = json.loads(l)
-                    new[str(d["th"])] = d["reduce_reason"]
+                    new[str(d["th"])] = d[f]
     by_batch: dict[str, dict] = {}
-    for th, rr in new.items():
-        by_batch.setdefault(man[th]["batch"], {})[int(th)] = rr
-    log = open(rd / "reasons.log", "a", encoding="utf-8")
+    for th, v in new.items():
+        by_batch.setdefault(man[th]["batch"], {})[int(th)] = v
+    log = open(rd / f"{args.kind}.log", "a", encoding="utf-8")
     changed = same = 0
     for b, upd in sorted(by_batch.items()):
         p = args.run / "out" / f"{b}.jsonl"
@@ -455,22 +489,22 @@ def reasons_apply(args, rd: Path) -> None:
             if not l.strip():
                 continue
             d = json.loads(l)
-            if d["th"] in upd and "reduce_staff" in (d.get("signals") or []):
-                if d["reduce_reason"] != upd[d["th"]]:
-                    log.write(f"{b}\t{d['th']}\t{d['reduce_reason']} -> {upd[d['th']]}\n")
-                    d["reduce_reason"] = upd[d["th"]]
+            if d["th"] in upd and sig in (d.get("signals") or []):
+                if d.get(f) != upd[d["th"]]:
+                    log.write(f"{b}\t{d['th']}\t{d.get(f)} -> {upd[d['th']]}\n")
+                    d[f] = upd[d["th"]]
                     changed += 1
                 else:
                     same += 1
             lines.append(json.dumps(d, ensure_ascii=False))
         p.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"applied {len(new)} of {len(man)} re-checked reasons: {changed} changed, {same} unchanged; see reasons.log")
+    print(f"applied {len(new)} of {len(man)} re-checked {f}: {changed} changed, {same} unchanged; see {args.kind}.log")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("status", "wave", "prompt", "repair", "reasons"):
+    for name in ("status", "wave", "prompt", "repair", "recheck", "reasons"):
         p = sub.add_parser(name)
         p.add_argument("--run", type=Path, default=RUN)
         if name == "wave":
@@ -478,14 +512,17 @@ def main() -> None:
             p.add_argument("--scrub", action="store_true", help="scrub the batches instead (as in waves 1-12)")
         if name == "prompt":
             p.add_argument("--batch", required=True)
-        if name == "reasons":
+        if name in ("recheck", "reasons"):
+            if name == "recheck":
+                p.add_argument("kind", choices=sorted(RECHECKS))
             p.add_argument("action", choices=["stage", "status", "prompt", "apply"])
-            p.add_argument("--upto", default="b338", help="last batch labelled with the old reason list")
-            p.add_argument("--batch", help="for prompt: r00, r01, ...")
+            p.add_argument("--upto", default="b338", help="last batch labelled before the change")
+            p.add_argument("--batch", help="for prompt: r00 / p00, ...")
             p.add_argument("--force", action="store_true")
     args = ap.parse_args()
-    {"status": status, "wave": wave, "prompt": prompt, "repair": repair, "reasons": reasons}[args.cmd](args)
-
+    if args.cmd == "reasons":          # the older spelling of `recheck reasons`
+        args.cmd, args.kind = "recheck", "reasons"
+    {"status": status, "wave": wave, "prompt": prompt, "repair": repair, "recheck": recheck}[args.cmd](args)
 
 if __name__ == "__main__":
     main()

@@ -116,6 +116,18 @@ KEYS_V2 = ["th", "topic", "subtopic", "topic_2", "suggested_topic", "stage", "ou
 # locally by merge), reduce_reason, the competitor_or_insourcing signal, and digest fixes (first + last
 # messages of long threads, "(time unknown)", "Cloudstaff staff?", a follow-up note on unanswered threads)
 KEYS_V21 = KEYS_V2 + ["staff_involved", "reduce_reason"]
+# v2.2 (2026-12-10, user decision): praise_target, asked from b339; b000-b338 praise threads re-checked
+# (full_run.py recheck praise ...). Records without the key are v2.1; merge then derives it (staff_involved).
+PRAISE_TARGETS = ["staff", "cloudstaff", "both"]
+PRAISE_FROM = 339
+KEYS_V22 = KEYS_V21 + ["praise_target"]
+# v2.3 (2026-12-11, user decisions): signal_emails, for EVERY signal the messages that show it (n + quote), so
+# repeated complaints / praise are counted per email and one email can carry several signals. Asked from b369;
+# b000-b368: threads with hidden messages are relabelled on full text, complaint and praise threads backfilled
+# (fulltext.py). n = the digest message's `n`, which index.parquet's msg_no (or fulltext/index.parquet) maps
+# to the HubSpot email.
+SIGNAL_EMAILS_FROM = 369
+KEYS_V23 = KEYS_V22 + ["signal_emails"]
 # resigned_not_replaced and service_or_billing_dissatisfaction added 2026-12-10 (user decision), from b339;
 # batches b000-b338 got their reasons relabelled with REASON_BRIEF (full_run.py reasons ...)
 REDUCE_REASONS = ["cost_or_budget", "staff_performance", "client_business_change", "work_ended", "restructure",
@@ -215,6 +227,17 @@ Labels: one JSON object per thread, keys exactly as below.
   OFFSHORE staff members this thread is about: being hired, replaced, ended, praised, complained about, on
   leave, getting a pay rise, etc. Not the account managers, recruiters or billing people who are just
   writing. [] if none, or if they appear only as a generic <PERSON>
+- "praise_target": when "praise" is in signals, who is praised, one of {PRAISE_TARGETS}; otherwise null.
+  staff = the offshore staff member(s) placed with the client; cloudstaff = Cloudstaff itself (account
+  manager, recruiter, IT, HR, billing, the service as a whole); both = both are praised
+- "signal_emails": an object with one entry per signal in "signals": the signal -> EVERY message that shows
+  it, oldest first, as a list of {{"n": <that message's n>, "quote": <a short quote, max 15 words, copied
+  verbatim from that message>}}. Include each message where the signal is raised, repeated, chased or
+  escalated (e.g. every message in which the client complains, every message that praises), following the
+  signal's definition above for who must be writing; not text pasted from a Cloudstaff email, and not a
+  message that only forwards or quotes an earlier one. One message can appear under several signals (e.g.
+  praise and a complaint in the same email). Each signal's "evidence" quote must come from one of its
+  messages. {{}} when signals is empty
 - "reduce_reason": when "reduce_staff" is in signals, why, one of {REDUCE_REASONS}; otherwise null.
   The client's own stated reason wins: use resigned_not_replaced only when no other reason is given, and
   not_stated only when the thread gives no reason at all. A bare "business reasons" or "business decision"
@@ -274,13 +297,17 @@ _SI_NEW = """- "staff_involved": list of the OFFSHORE staff members this thread 
   billing people who are just writing. For each one give their email address exactly as shown in a `from`
   line if they sent a message in the thread, otherwise their full name as written (first and last name when
   the thread gives both). [] if none, or if only a role is mentioned ("the new hire")"""
-# from b279 (2026-12-08): staged digests show UTC times and are sorted by them
+# from b279 (2026-12-08): staged digests show UTC times and are sorted by them; from b369 (2026-12-11) the
+# order follows reply links (who quoted whom) first, then times (msg_order.py)
 _TM_OLD = """- A time shown as "(time unknown)" means only the date was recorded: do not rely on the order of messages
   within that day."""
-_TM_NEW = """- Times are in UTC, converted from each sender's local time, and messages are sorted by them. "(approx.)"
-  means the time zone was guessed, so the time may be off by a few hours. A time shown as "(time unknown)"
-  means only the date was recorded: do not rely on the order of messages within that day.
-- Ignore the number `n` on each message: it is for record keeping only."""
+_TM_NEW = """- Messages are in the order they were sent, worked out first from who replied to whom (each reply quotes
+  the email before it) and then from the times. Times are in UTC, converted from each sender's local time.
+  "(approx.)" means the time zone was guessed, so the time may be off by a few hours. "(placed by reply
+  order)" means that time is earlier than a message above it, but the reply chain shows it came later:
+  trust the order, not that time. "(time unknown)" means only the date was recorded; the message is still
+  placed after the one it replies to, but its order among other messages of that day is less certain.
+- The number `n` on each message identifies it: use it only for "signal_emails"."""
 assert _PH_OLD in BRIEF_V2 and _SI_OLD in BRIEF_V2 and _TM_OLD in BRIEF_V2
 BRIEF_V2_ORIGINAL = BRIEF_V2.replace(_PH_OLD, _PH_NEW).replace(_SI_OLD, _SI_NEW).replace(_TM_OLD, _TM_NEW)
 
@@ -290,12 +317,28 @@ def _staff_ok(x) -> bool:
     return isinstance(x, str) and (bool(PLACEHOLDER.fullmatch(x)) or (0 < len(x.strip()) <= 80 and not x.startswith("<")))
 
 
+def signal_emails_ok(se, signals: list) -> bool:
+    """signal_emails: {signal: [{"n": int, "quote": str}, ...]}, one non-empty list per signal in signals."""
+    return isinstance(se, dict) and set(se) == set(signals) and all(
+        isinstance(v, list) and v and all(isinstance(x, dict) and set(x) == {"n", "quote"} and isinstance(x["n"], int)
+                                          and isinstance(x["quote"], str) and x["quote"].strip() for x in v)
+        for v in se.values())
+
+
 def validate(d: dict) -> list[str]:
     """Schema errors of one label record; v1 or v2 by its keys."""
     v2 = "subtopic" in d
     v21 = "staff_involved" in d
-    keys, sigs = (KEYS_V21 if v21 else KEYS_V2, SIGNALS_V2) if v2 else (KEYS, SIGNALS)
+    v22 = "praise_target" in d
+    v23 = "signal_emails" in d
+    keys, sigs = (((KEYS_V23 if v23 else KEYS_V22) if v22 else KEYS_V21) if v21 else KEYS_V2, SIGNALS_V2) if v2 else (KEYS, SIGNALS)
     errs = []
+    if v23 and not signal_emails_ok(d.get("signal_emails"), d.get("signals") or []):
+        errs.append("signal_emails")
+    if v22:
+        pt = d.get("praise_target")
+        if ("praise" in (d.get("signals") or [])) != (pt is not None) or (pt is not None and pt not in PRAISE_TARGETS):
+            errs.append("praise_target")
     if v21:
         si = d.get("staff_involved")
         if not isinstance(si, list) or not all(_staff_ok(x) for x in si):
@@ -595,6 +638,16 @@ def merge(args) -> None:
         n = j.staff_involved.map(lambda x: len(x) if isinstance(x, (list, np.ndarray)) else 0)
         print(f"staff_involved: {(n > 0).mean():.0%} of threads name a staff member; "
               f"{(j.staff_involved_emails.map(len) > 0).sum()} resolve to an email, {(j.staff_involved_csid.map(len) > 0).sum()} to a CSID")
+    # who is praised: the agents' praise_target (from b339, and the b000-b338 re-check), else derived:
+    # a praise thread naming a staff member -> staff, otherwise cloudstaff (rough: misses "both")
+    has_praise = j.signals.map(lambda s: s is not None and "praise" in list(s))
+    named = j.staff_involved.map(lambda x: isinstance(x, (list, np.ndarray)) and len(x) > 0) \
+        if "staff_involved" in j else pd.Series(False, index=j.index)
+    llm_pt = j["praise_target"] if "praise_target" in j else pd.Series(None, index=j.index, dtype=object)
+    derived = np.where(named, "staff", "cloudstaff")
+    j["praise_target"] = np.where(~has_praise, None, np.where(llm_pt.notna(), llm_pt, derived))
+    j["praise_target_source"] = np.where(~has_praise, None, np.where(llm_pt.notna(), "llm", "derived"))
+    print("praise_target:", j.praise_target.value_counts().to_dict(), "| source:", j.praise_target_source.value_counts().to_dict())
     j.reset_index().to_parquet(out / "labels.parquet")
     pd.set_option("display.width", 250)
     wt = j.weight
