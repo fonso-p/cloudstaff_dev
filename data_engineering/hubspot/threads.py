@@ -234,28 +234,86 @@ class UnionFind:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--meta", type=Path, required=True)
-    ap.add_argument("--body", type=Path, required=True)
+    ap.add_argument("--raw", type=Path, default=None,
+                    help="Canonical raw_emails.parquet (ingest_schema.py); replaces --meta and --body")
+    ap.add_argument("--meta", type=Path, default=None)
+    ap.add_argument("--body", type=Path, default=None)
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--limit-groups", type=int, default=None, help="only the first N row groups (testing)")
     args = ap.parse_args()
+    if args.raw is None and (args.meta is None or args.body is None):
+        ap.error("Provide either --raw <raw_emails.parquet> or both --meta and --body")
     t0 = time.time()
-    meta = pd.read_parquet(args.meta, columns=["row", "timestamp", "Username", "email_subject"]).set_index("row")
-    pf = pq.ParquetFile(args.body)
-    groups = range(pf.num_row_groups if args.limit_groups is None else args.limit_groups)
 
-    recs = []
-    for g in groups:
-        t = pf.read_row_group(g).to_pandas()
-        for row, body in zip(t.row, t.body):
-            if body == "(blank)":
-                continue
-            ref = meta.at[row, "timestamp"]
-            for m in split_body(body, ref):
-                m["row"] = int(row)
-                recs.append(m)
-        print(f"  group {g + 1}/{len(groups)}: {len(recs):,} messages ({time.time() - t0:.0f}s)")
+    native_thread: pd.Series | None = None
+    source_rows_df: pd.DataFrame | None = None
+    raw_headers: pd.DataFrame | None = None
+
+    if args.raw is not None:
+        pf = pq.ParquetFile(args.raw)
+        groups = range(pf.num_row_groups if args.limit_groups is None else args.limit_groups)
+        meta_cols = [
+            "source_system", "source_year", "source_row_id", "logged_utc", "logged_date",
+            "has_exact_time", "owner_username", "from_email", "to_emails", "cc_emails",
+            "subject", "native_thread_id", "native_company_id",
+        ]
+        m = pd.read_parquet(args.raw, columns=meta_cols)
+        m["row"] = range(1, len(m) + 1)
+        source_rows_df = m[["row", "source_system", "source_year", "source_row_id",
+                            "native_thread_id", "native_company_id"]].copy()
+        ts_exact = pd.to_datetime(m["logged_utc"], utc=True, errors="coerce").dt.tz_localize(None)
+        ts_date = pd.to_datetime(m["logged_date"], errors="coerce")
+        meta = pd.DataFrame({
+            "row": m["row"],
+            "timestamp": ts_exact.fillna(ts_date),
+            "Username": m["owner_username"],
+            "email_subject": m["subject"],
+        }).set_index("row")
+        raw_headers = pd.DataFrame({
+            "row": m["row"],
+            "raw_from": m["from_email"],
+            "raw_to": m["to_emails"].map(lambda x: ";".join(x) if isinstance(x, (list, tuple)) and len(x) else None),
+            "raw_cc": m["cc_emails"].map(lambda x: ";".join(x) if isinstance(x, (list, tuple)) and len(x) else None),
+            "raw_utc": ts_exact,
+            "raw_has_exact": m["has_exact_time"].astype(bool),
+        }).set_index("row")
+        if m["native_thread_id"].notna().any():
+            native_thread = m.set_index("row")["native_thread_id"]
+
+        recs = []
+        row_cursor = 1
+        for g in groups:
+            t = pf.read_row_group(g, columns=["body"]).to_pandas()
+            for body in t.body:
+                row = row_cursor
+                row_cursor += 1
+                if not isinstance(body, str) or not body or body == "(blank)":
+                    continue
+                ref = meta.at[row, "timestamp"]
+                for msg in split_body(body, ref):
+                    msg["row"] = int(row)
+                    recs.append(msg)
+            print(f"  group {g + 1}/{len(groups)}: {len(recs):,} messages ({time.time() - t0:.0f}s)")
+    else:
+        meta = pd.read_parquet(args.meta, columns=["row", "timestamp", "Username", "email_subject"]).set_index("row")
+        pf = pq.ParquetFile(args.body)
+        groups = range(pf.num_row_groups if args.limit_groups is None else args.limit_groups)
+
+        recs = []
+        for g in groups:
+            t = pf.read_row_group(g).to_pandas()
+            for row, body in zip(t.row, t.body):
+                if body == "(blank)":
+                    continue
+                ref = meta.at[row, "timestamp"]
+                for m in split_body(body, ref):
+                    m["row"] = int(row)
+                    recs.append(m)
+            print(f"  group {g + 1}/{len(groups)}: {len(recs):,} messages ({time.time() - t0:.0f}s)")
     msgs = pd.DataFrame(recs)
+    for col in ("from_email", "from_name", "sent", "to", "cc", "subject"):
+        if col not in msgs.columns:
+            msgs[col] = None
     msgs["logged_date"] = msgs.row.map(meta.timestamp)
     msgs["Username"] = msgs.row.map(meta.Username)
     msgs.loc[msgs.pos == 0, "subject"] = msgs.loc[msgs.pos == 0, "row"].map(meta.email_subject)
@@ -269,7 +327,7 @@ def main() -> None:
     msgs.loc[miss, "from_email"] = msgs.loc[miss, "from_name"].str.lower().map(by_name.dropna())
     msgs["from_email_from_name"] = miss & msgs.from_email.notna()
 
-    # --- give top messages a sender/time from a quoted copy elsewhere
+    # --- give top messages a sender/time from a quoted copy elsewhere (and source headers when --raw provides them)
     quoted = msgs[(msgs.pos > 0) & msgs.tkey.notna() & msgs.from_email.notna()]
     qinfo = (
         quoted.sort_values("sent")
@@ -281,6 +339,14 @@ def main() -> None:
     j = msgs.loc[top, ["tkey"]].join(qinfo, on="tkey")
     for a, b in (("from_email", "q_from"), ("from_name", "q_name"), ("sent", "q_sent"), ("to", "q_to"), ("cc", "q_cc")):
         msgs.loc[top, a] = j[b]
+    if raw_headers is not None:
+        rh = msgs.loc[top, ["row"]].join(raw_headers, on="row")
+        msgs.loc[top, "from_email"] = rh["raw_from"].combine_first(msgs.loc[top, "from_email"])
+        msgs.loc[top, "to"] = rh["raw_to"].combine_first(msgs.loc[top, "to"])
+        msgs.loc[top, "cc"] = rh["raw_cc"].combine_first(msgs.loc[top, "cc"])
+        has_exact = rh["raw_has_exact"].fillna(False).to_numpy()
+        top_idx = msgs.index[top]
+        msgs.loc[top_idx[has_exact], "sent"] = rh["raw_utc"].to_numpy()[has_exact]
     msgs["top_matched"] = top & msgs.from_email.notna()
 
     # unmatched top messages: infer side from the signature, else from the message they reply to
@@ -292,9 +358,10 @@ def main() -> None:
     msgs.loc[unk & sig_cs, "side"] = "cloudstaff"
     msgs.loc[unk & ~sig_cs & replied_to_cs, "side"] = "external?"
     msgs.loc[msgs.side.isna(), "side"] = "unknown"
-    # top messages with no quoted copy are dated by the HubSpot log date only
-    msgs.loc[unk, "sent"] = msgs.loc[unk, "logged_date"]
-    msgs["sent_is_date_only"] = unk
+    # top messages with no quoted copy and no exact source timestamp are dated by the log date only
+    no_time = top & msgs.sent.isna()
+    msgs.loc[no_time, "sent"] = msgs.loc[no_time, "logged_date"]
+    msgs["sent_is_date_only"] = no_time
 
     # --- de-duplicate: same text from the same sender is one message
     msgs["linkable"] = msgs.tkey.notna()
@@ -345,7 +412,9 @@ def main() -> None:
     copies.to_parquet(args.out_dir / "copies.parquet", compression="zstd")
     # stable content-based thread keys (thread_key.py): survive a rebuild where thread_id does not
     from thread_key import keys
-    keys(copies, meta.email_subject).to_parquet(args.out_dir / "thread_keys.parquet")
+    keys(copies, meta.email_subject, native=native_thread).to_parquet(args.out_dir / "thread_keys.parquet")
+    if source_rows_df is not None:
+        source_rows_df.to_parquet(args.out_dir / "source_rows.parquet")
     print(
         f"{len(msgs):,} message copies -> {len(uniq):,} unique messages in {uniq.thread_id.nunique():,} threads "
         f"({time.time() - t0:.0f}s)"

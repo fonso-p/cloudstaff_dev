@@ -1,7 +1,7 @@
 """Label schema v3 for HubSpot email threads: one definition that validates labels, drives constrained JSON
 decoding for a local LLM (vLLM guided_json), writes the brief, and maps the v2 labels across.
 
-Locked by the user 2026-12-15 (CLAUDE_HANDOFF_PLAN.md, "Approved Schema v3 Taxonomy Rules" 1-10), plus the
+Locked by the user 2026-12-15 (PLAN.md §3, "10 Locked Taxonomy Rules"), plus the
 polite-thanks rule from the cp praise spot-check (FULL_RUN.md 2026-12-15).
 
 Who owns what:
@@ -373,7 +373,7 @@ def json_schema(kind: str = "tier2") -> dict:
 
 # ------------------------------------------------------------------------------------- derived from labels
 def any_client_friction(signals) -> bool:
-    return bool(set(signals or []) & set(FRICTION_SIGNALS))
+    return bool(set(list(signals) if signals is not None else []) & set(FRICTION_SIGNALS))
 
 
 def churn_risk_v3(signals, sentiment: str | None = None, complaint_severity: str | None = None,
@@ -385,7 +385,7 @@ def churn_risk_v3(signals, sentiment: str | None = None, complaint_severity: str
     low    = any other warning sign (complaint, escalation, price pushback, payment problem, staff issue,
              negative tone)
     Not an existing client (client_context.client_status_pit): competitor and churn signals are ignored."""
-    s = set(signals or [])
+    s = set(list(signals) if signals is not None else [])
     if client_status is not None and client_status not in ("existing_client", "boomerang_inactive"):
         s -= {"competitor_or_insourcing", "churn_threat"}
     neg = sentiment in ("negative", "mixed")

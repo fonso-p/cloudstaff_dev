@@ -1,6 +1,6 @@
 """Offload baseline (leak-free): TF-IDF + logistic regression per label on work/datasets/train_v1.parquet.
 
-Fixes over the first version (CLAUDE_HANDOFF_PLAN WS 4.1):
+Fixes over the first version (PLAN.md Step 4 / WS 4.1):
   - reads train_v1.parquet (full text + CRM header, from build_training_table.py), not the stale batches/ digests
   - the TF-IDF vocabulary and IDF are fitted on the TRAIN split only (it was fitted on every thread before the
     split, so test-client words shaped the features)
@@ -16,7 +16,7 @@ while keeping 95% / 99% of positives (threshold from cal), plus the any_client_f
 
     python data_engineering/hubspot/offload_baseline.py [--table <train_v1.parquet>] [--no-holdout]
 
-See ML_TRANSITION_PLAN.md, "Early baseline". CPU only, ~10+ min.
+See PLAN.md, "Step 4 — Leak-Free Baseline". CPU only, ~10+ min.
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from build_training_table import WORK  # noqa: E402
 from schema_v3 import SIGNALS  # noqa: E402
 

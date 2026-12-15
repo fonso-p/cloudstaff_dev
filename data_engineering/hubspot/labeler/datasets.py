@@ -176,7 +176,7 @@ def thread_validation() -> dict:
                        "details). The first line of each thread is the client's record at the time. Blind: the "
                        "model's labels are in a hidden sheet.",
         "file": HUB / "Thread labels - validation sample.xlsx", "sheet": "validate", "key": ["th"],
-        "make": 'python data_engineering/hubspot/build_training_table.py  then  '
+        "make": 'python data_engineering/hubspot/models/build_training_table.py  then  '
                 'python data_engineering/hubspot/validate.py sample',
         "score": "python data_engineering/hubspot/validate.py score",
         "show": [{"kind": "meta", "cols": [["client", "Client"], ["th", "Thread"]]},
