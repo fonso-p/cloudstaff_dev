@@ -609,6 +609,17 @@ def merge(args) -> None:
     out = args.out
     s = pd.read_parquet(out / "sample.parquet").set_index("thread_id")
     got, bad = read_labels(out / "out")
+    # group1 full-text relabels (fulltext.py g001-g211, threads whose digest hid messages) replace the
+    # main-run record for that thread when their batch passes fulltext's check
+    source = {th: "main_run" for th in got}
+    if (out / "fulltext").exists():
+        import fulltext
+        for name in sorted(n for n in fulltext.manifest() if n.startswith("g") and n != "g00"):
+            if (out / "fulltext" / "out" / f"{name}.jsonl").exists() and fulltext.check_batch(name)[0] == "done":
+                for r in fulltext.read_out(name):
+                    if r["th"] in got:
+                        got[r["th"]], source[r["th"]] = r, "fulltext_relabel"
+        print("label_source:", pd.Series(source).value_counts().to_dict())
     missing = sorted(set(s.index) - set(got))
     print(f"valid {len(got)} / {len(s)}; invalid {len(bad)}; missing {len(missing)}")
     for b in bad[:10]:
@@ -684,6 +695,7 @@ def merge(args) -> None:
     j["praise_target"] = np.where(~has_praise, None, np.where(llm_pt.notna(), llm_pt, derived))
     j["praise_target_source"] = np.where(~has_praise, None, np.where(llm_pt.notna(), "llm", "derived"))
     print("praise_target:", j.praise_target.value_counts().to_dict(), "| source:", j.praise_target_source.value_counts().to_dict())
+    j["label_source"] = pd.Series(source).reindex(j.index).fillna("main_run")
     j["client_status"] = client_status(j)
     print("client_status:", j.client_status.value_counts().to_dict())
     j.reset_index().to_parquet(out / "labels.parquet")
