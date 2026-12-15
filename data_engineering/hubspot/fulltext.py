@@ -442,6 +442,19 @@ def table(args) -> None:
     t = pd.DataFrame(rows, columns=["th", "signal", "mkey", "quote", "source"])
     info = ms.drop_duplicates("mkey").set_index("mkey")[["row", "sent", "party"]]
     t = t.join(info, on="mkey")
+    # Some threads hold the same email twice (e.g. a client copy and an other_external / unknown copy), and
+    # agents sometimes quote both. Keep one row per (thread, signal, quote text) unless the copies have
+    # different known send times (a real repeat, e.g. two "any update?" chasers).
+    n0 = len(t)
+    t = t[~(t.mkey.notna() & t.duplicated(["th", "signal", "mkey"]))]
+    t["_q"] = t.quote.fillna("").str.lower().str.replace(r"\W+", " ", regex=True).str.strip()
+    t["_s"] = pd.to_datetime(t.sent, errors="coerce").dt.floor("min")
+    t = t.sort_values("_s", na_position="last")
+    known = t[t._s.notna()].drop_duplicates(["th", "signal", "_q", "_s"])
+    unknown = t[t._s.isna()]
+    unknown = unknown[~unknown.set_index(["th", "signal", "_q"]).index.isin(known.set_index(["th", "signal", "_q"]).index)]
+    t = pd.concat([known, unknown.drop_duplicates(["th", "signal", "_q"])]).drop(columns=["_q", "_s"]).sort_values(["th", "signal", "row"])
+    print(f"  duplicate email copies removed: {n0 - len(t)}")
     t.to_parquet(RUN / "signal_messages.parquet")
     print(f"signal_messages.parquet: {len(t)} rows (email x signal) in {t.th.nunique()} threads")
     if len(t):

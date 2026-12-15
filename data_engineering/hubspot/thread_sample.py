@@ -352,6 +352,8 @@ def validate(d: dict) -> list[str]:
         errs.append("topic")
     elif v2 and d.get("subtopic") not in SUBTOPICS[d["topic"]]:
         errs.append("subtopic")
+    if d.get("topic_2") is not None and d.get("topic_2") not in TOPICS:
+        errs.append("topic_2")
     if d.get("stage") not in STAGES:
         errs.append("stage")
     if d.get("outcome") not in OUTCOMES:
@@ -569,6 +571,40 @@ def compare(args) -> None:
             print(f"  {t:<26} -> {off}")
 
 
+def client_status(j: pd.DataFrame) -> pd.Series:
+    """Was the thread's company a Cloudstaff client when the thread started? From the matched client
+    (clients.py, via signals.py) and MyStaff's first / last staff engagement dates:
+      existing_client   first staff engaged on or before the thread's first message, and (if the client has
+                        since emptied) the last disengagement is on or after it
+      former_client     every staff member had left before the thread started
+      prospect_at_time  matched to a MyStaff client whose first staff started after the thread began
+      never_staffed     matched to a MyStaff client that has never had staff (a prospect record)
+      unmatched         no MyStaff client for the domain (a prospect, vendor or unconfirmed domain)
+    The agents judge prospect vs client from the text; this is the record-based check to compare against."""
+    from clients import CLIENTS_CSV
+    c = pd.read_csv(CLIENTS_CSV, usecols=["shortcode", "total_staff", "date_of_first_staff_engagement",
+                                          "date_of_last_staff_disengagement"]).drop_duplicates("shortcode").set_index("shortcode")
+    first_eng = pd.to_datetime(c.date_of_first_staff_engagement, errors="coerce")
+    last_dis = pd.to_datetime(c.date_of_last_staff_disengagement, errors="coerce")
+    emptied = pd.to_numeric(c.total_staff, errors="coerce").fillna(0) == 0
+    start = pd.to_datetime(j["first"], errors="coerce").dt.tz_localize(None).dt.normalize()
+    out = []
+    for cl, t in zip(j.client, start):
+        if not isinstance(cl, str) or cl not in c.index:
+            out.append("unmatched")
+        elif pd.isna(first_eng[cl]):
+            out.append("never_staffed")
+        elif pd.isna(t):
+            out.append("existing_client")
+        elif first_eng[cl] > t:
+            out.append("prospect_at_time")
+        elif emptied[cl] and pd.notna(last_dis[cl]) and last_dis[cl] < t:
+            out.append("former_client")
+        else:
+            out.append("existing_client")
+    return pd.Series(out, index=j.index)
+
+
 def merge(args) -> None:
     out = args.out
     s = pd.read_parquet(out / "sample.parquet").set_index("thread_id")
@@ -648,6 +684,8 @@ def merge(args) -> None:
     j["praise_target"] = np.where(~has_praise, None, np.where(llm_pt.notna(), llm_pt, derived))
     j["praise_target_source"] = np.where(~has_praise, None, np.where(llm_pt.notna(), "llm", "derived"))
     print("praise_target:", j.praise_target.value_counts().to_dict(), "| source:", j.praise_target_source.value_counts().to_dict())
+    j["client_status"] = client_status(j)
+    print("client_status:", j.client_status.value_counts().to_dict())
     j.reset_index().to_parquet(out / "labels.parquet")
     pd.set_option("display.width", 250)
     wt = j.weight
