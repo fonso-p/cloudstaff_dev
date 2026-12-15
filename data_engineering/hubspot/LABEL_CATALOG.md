@@ -258,6 +258,21 @@ or to compare regimes. `thread_sample.py freeze` snapshots the table (`work/data
 | cp_checked, cp_complaint, cp_praise | The cp backfill's full-text verdict on complaint / praise (1,598 threads). **Applied to `signals` by `merge` (from 2026-12-15, user decision)**, precedence fulltext_relabel > cp_backfill > main_run: 25 complaint and 11 praise dropped, 10 complaint and 85 praise added (evidence from `signal_messages.parquet`; an added praise gets `praise_target_source` = derived). `label_source` stays `main_run` for these |
 | cp_override | A hand spot-check overrode the cp verdict (`fulltext/cp_overrides.json`, reasons in `work/validation/cp_praise_spotcheck.csv`): 26 of the 85 cp praise additions were not applied (21 courtesy thanks only, 3 positive words used in a dismissal, 2 written by Cloudstaff). Net praise added: 59 |
 
+## Schema v3 and the training table (from 2026-12-15)
+
+The v3 taxonomy lives in `schema_v3.py` (`python schema_v3.py brief --mode full` prints it). Changes from v2 that
+matter when reading labels:
+- `churn_threat` is new (account-level exit risk); `complaint_target` (staff / cloudstaff / both) and
+  `complaint_severity` (routine_friction / severe_escalation) replace the 3-level severity; 7 new subtopics.
+- `outcome`, `stage` and `staff_involved` are no longer asked of the model (`staff_involved` comes from
+  `staff_mentions.py`).
+- `complaint` co-fires with the issue signals; `any_client_friction` = complaint or any staff / price / payment
+  issue signal.
+
+`schema_v3.from_v2` maps every v2 row; fields v2 never asked are masked. `build_training_table.py` writes
+`work/datasets/train_v1.parquet` with `y_*` (v3 labels), `f_*` (features), `mask_*` (True = leave this label out),
+`split` and `temporal_holdout`; its docstring lists every mask and why.
+
 ## Known data issues
 
 - **topic_2 (fixed 2026-12-14).** 5 threads had a subtopic name in topic_2: offer_and_start_date (3),

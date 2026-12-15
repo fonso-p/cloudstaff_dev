@@ -49,14 +49,14 @@ The ~19,900 LLM-labelled 2026 threads (`labels_v1.parquet`, tagged with regime m
 - **Multi-class agreement (kept at 90% / 95%):** `nature` 86% (92%/76%), `topic` 79% (76%/61%), `stage` 74% (49%/27%), `client_sentiment` 68% (24%/8%), `subtopic` 61% (22%/14%), `outcome` 52% (1%/1%).
 - **Signal screening (AUC / cleared at 95% recall):** `payment_problem` 0.99 / 92%, `staff_attendance_issue` 0.96 / 81%, `staff_performance_issue` 0.96 / 80%, `replacement_staff` 0.95 / 82%, `reduce_staff` 0.95 / 67%, `add_staff` 0.93 / 70%, `complaint` 0.91 / 59%, `escalation_to_management` 0.88 / 43%, `competitor_or_insourcing` 0.87 / 60%. Combined all-churn clear rate was only 22% with bag-of-words TF-IDF.
 
-> **Known bugs in `offload_baseline.py` to fix in Phase 1:** (1) `TfidfVectorizer.fit_transform()` was fit on all threads before splitting; (2) recall thresholds were tuned directly on the test fold `te` instead of a separate calibration fold (optimistically biasing rare-signal clear rates); (3) inputs came from un-enriched `batches/` rather than reply-ordered, UTC, pasted-marked text.
+> **Fixed 2026-12-15 (code; not re-run yet), were known bugs in `offload_baseline.py`:** (1) `TfidfVectorizer.fit_transform()` was fit on all threads before splitting; (2) recall thresholds were tuned directly on the test fold `te` instead of a separate calibration fold (optimistically biasing rare-signal clear rates); (3) inputs came from un-enriched `batches/` rather than reply-ordered, UTC, pasted-marked text.
 
 ---
 
 ## Phase 0: Close out 2026, score human labels & harden data structures (Do Now)
 
 1. **Score existing human labels (~200 threads)** via `labeler.py status`, `validate.py score`, `complaints.py score --human`, and a new `staff_mentions` scorer.
-2. **Extend human validation to ~350–450 threads** (`validate.py sample --append`): top up to 25–30 model positives per rare churn signal (precision) + 50–75 keyword/embedding hard negatives (recall) + v3 fields (`churn_threat`, `complaint_target`, `complaint_severity`).
+2. **Extend human validation to ~350–450 threads** (user decision 2026-12-15: built from scratch, not appended, as `validate.py sample` on `train_v1` cal+test clients): top up to 25–30 model positives per rare churn signal (precision) + 50–75 keyword/embedding hard negatives (recall) + v3 fields (`churn_threat`, `complaint_target`, `complaint_severity`).
 3. **Freeze `work/datasets/labels_v1.parquet`** with explicit regime metadata (`batch_num`, `brief_version`, `input_mode`, `has_notice_period_dispute`, `has_signal_emails`, `label_source`) so training pipelines mask out partial-regime fields (especially `notice_period_dispute`, which is absent in `b000–b338`).
 4. **Fix pipeline gaps before 2021–2025 ingestion:**
    - Canonical source-agnostic `raw_emails.parquet` schema (`extract_email.py` adapter) so HubSpot `.xlsx`, HubSpot API/CSV, or future 2026+ sources feed the same pipeline.
