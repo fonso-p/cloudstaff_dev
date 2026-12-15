@@ -28,6 +28,7 @@ slightly but not the categories.
 | summary | text | ≤25 words | What it is about and how it ends |
 | confidence | number | 0–1 | The labeller's own confidence |
 | client_status | category (from records, not the LLM) | 5 values (below) | Whether the company was a Cloudstaff client when the thread started; added by `merge` |
+| batch … cp_praise | provenance (from records) | see Provenance below | Which labelling regime each row came from |
 
 ## Topics and subtopics
 
@@ -238,6 +239,24 @@ compares them with the thread's first message. All 19,907 labelled threads have 
 Of the 711 sales_prospecting threads, 360 are existing clients, 234 prospects at the time, 98 never staffed
 and 29 former clients. new_prospect: 136 prospects at the time vs 118 existing clients, so about half of
 the "new prospect" calls are on companies that were already clients (often a new division or contact).
+
+## Provenance (from records, added by `merge` from 2026-12-15)
+
+The 19,907 labels come from several labelling regimes. Use these columns to mask what a regime never asked,
+or to compare regimes. `thread_sample.py freeze` snapshots the table (`work/datasets/labels_v1.parquet` plus
+`labels_v1.manifest.json`, 2026-12-15).
+
+| Field | Meaning |
+|---|---|
+| batch, batch_num | Main-run batch (b000–b442) the thread was first labelled in |
+| brief_version | `v2.1_pre_b050` (b000–b049, scrubbed, old competitor wording), `v2.1_scrubbed` (b050–b119), `v2.1_original` (b120–b278, original text), `v2.1_utc` (b279–b338, UTC order, pasted emails marked), `v2.2` (b339–b368), `v2.3` (b369–b442, signal_emails, reply-link order), `v2.3_fulltext` (group1 full relabel) |
+| input_mode | `scrubbed_digest`, `original_digest`, `fulltext` |
+| has_notice_period_dispute | The regime asked `notice_period_dispute` (b339+ or full-text relabel). Elsewhere treat the signal as unknown, not absent |
+| has_signal_emails | The record carries `signal_emails` (b369+ or full-text relabel) |
+| reduce_reason_rechecked, praise_target_rechecked | b000–b338 values re-checked on original text (2026-12-10) |
+| digest_hid_messages | In group1: the digest hid whole messages. With `label_source == "main_run"` the label was made on incomplete text |
+| cp_checked, cp_complaint, cp_praise | The cp backfill's full-text verdict on complaint / praise (1,598 threads). **Applied to `signals` by `merge` (from 2026-12-15, user decision)**, precedence fulltext_relabel > cp_backfill > main_run: 25 complaint and 11 praise dropped, 10 complaint and 85 praise added (evidence from `signal_messages.parquet`; an added praise gets `praise_target_source` = derived). `label_source` stays `main_run` for these |
+| cp_override | A hand spot-check overrode the cp verdict (`fulltext/cp_overrides.json`, reasons in `work/validation/cp_praise_spotcheck.csv`): 26 of the 85 cp praise additions were not applied (21 courtesy thanks only, 3 positive words used in a dismissal, 2 written by Cloudstaff). Net praise added: 59 |
 
 ## Known data issues
 

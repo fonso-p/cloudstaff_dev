@@ -8,7 +8,10 @@ the categories miss. Run by in-session Claude agents (no API key), like complain
     (agents read brief.md + one batch, write out/bNN.jsonl)
     python thread_sample.py merge --out <work>/tsample
         validates, joins to the rule labels, prints rule-vs-LLM agreement and what the LLM found,
-        writes labels.parquet
+        writes labels.parquet (in the full run also the provenance columns: batch, brief_version, input_mode,
+        has_notice_period_dispute, has_signal_emails, re-check flags, digest_hid_messages, cp_*)
+    python thread_sample.py freeze --out <work>/full_run [--name labels_v1] [--note ...] [--force]
+        snapshot labels.parquet to <work>/datasets/<name>.parquet + <name>.manifest.json
     python thread_sample.py compare --out <work>/tsample --other out_haiku
         agreement of a second model's labels (e.g. Haiku) with the reference labels in out/
 """
@@ -67,7 +70,7 @@ Labels (one JSON object per thread, keys exactly as below):
 - "th": copy from input
 - "topic": the main subject, one of {list(TOPICS)}
   {json.dumps(TOPICS, indent=1)}
-- "topic_2": a second topic if the thread clearly covers two, else null
+- "topic_2": a second, different topic if the thread clearly covers two, else null (never the same as "topic")
 - "suggested_topic": when topic is "other", a short name for what it is (2-4 words); else null
 - "stage": where the client relationship is in this thread, one of {STAGES}
 - "outcome": how the thread ends, one of {OUTCOMES}
@@ -175,7 +178,7 @@ Labels: one JSON object per thread, keys exactly as below.
   {json.dumps(TOPICS, indent=1)}
 - "subtopic": one of the subtopics of the chosen topic (or "other"):
   {json.dumps(SUBTOPICS, indent=1)}
-- "topic_2": a second topic if the thread clearly covers two, else null
+- "topic_2": a second, different topic if the thread clearly covers two, else null (never the same as "topic")
 - "suggested_topic": when topic is "other", a short name for what it is (2-4 words); else null
 - "stage": where the client relationship is in this thread, one of {STAGES}
 - "outcome": how the thread ends, one of {OUTCOMES}. Look at the LAST substantive message (ignore plain
@@ -352,8 +355,8 @@ def validate(d: dict) -> list[str]:
         errs.append("topic")
     elif v2 and d.get("subtopic") not in SUBTOPICS[d["topic"]]:
         errs.append("subtopic")
-    if d.get("topic_2") is not None and d.get("topic_2") not in TOPICS:
-        errs.append("topic_2")
+    if d.get("topic_2") is not None and (d.get("topic_2") not in TOPICS or d.get("topic_2") == d.get("topic")):
+        errs.append("topic_2")     # must be a different topic (2026-12-15: 19 records repeated the main topic)
     if d.get("stage") not in STAGES:
         errs.append("stage")
     if d.get("outcome") not in OUTCOMES:
@@ -427,8 +430,9 @@ def prep(args) -> None:
         # already in the run (e.g. after confirming unmatched domains), in new batches after the last one.
         from followup import unanswered_threads
         un = unanswered_threads(cat)
-        s = cat[cat.worthwhile | cat.thread_id.isin(un.thread_id)].copy()
-        s["run_group"] = np.where(s.worthwhile, "worthwhile", "unanswered")
+        short = cat.short_two_way if args.short_two_way and "short_two_way" in cat else pd.Series(False, index=cat.index)
+        s = cat[cat.worthwhile | cat.thread_id.isin(un.thread_id) | short].copy()
+        s["run_group"] = np.select([s.worthwhile, s.thread_id.isin(un.thread_id)], ["worthwhile", "unanswered"], "short_two_way")
         if args.append and (args.out / "sample.parquet").exists():
             s = s[~s.thread_id.isin(pd.read_parquet(args.out / "sample.parquet").thread_id)]
             if s.empty:
@@ -605,6 +609,186 @@ def client_status(j: pd.DataFrame) -> pd.Series:
     return pd.Series(out, index=j.index)
 
 
+# Labelling regimes of the full run, by main-run batch (FULL_RUN.md). Each later regime keeps the earlier changes.
+#   v2.1_pre_b050   b000-b049  scrubbed text, the first competitor_or_insourcing wording (prospects comparing
+#                              vendors still counted; brief_v2.1_until_b049.md)
+#   v2.1_scrubbed   b050-b119  scrubbed text, tightened competitor definition
+#   v2.1_original   b120-b278  original text (sender emails added), messages in logged order
+#   v2.1_utc        b279-b338  UTC times and time order, pasted Cloudstaff emails marked
+#   v2.2            b339-b368  notice_period_dispute, praise_target, two more reduce_reasons
+#   v2.3            b369-b442  signal_emails, reply-link message order (msg_order.py)
+#   v2.3_fulltext   group1 full relabels (fulltext.py g001-g211): v2.3 on every message in full
+REGIMES = [(0, "v2.1_pre_b050"), (50, "v2.1_scrubbed"), (120, "v2.1_original"), (279, "v2.1_utc"),
+           (339, "v2.2"), (369, "v2.3")]
+ORIGINAL_FROM = 120          # b000-b119 were read scrubbed
+NOTICE_PERIOD_FROM = 339     # notice_period_dispute asked from here (not backfilled)
+RECHECK_UPTO = 338           # reduce_reason and praise_target re-checked on original text for b000-b338
+
+
+def cp_verdicts() -> dict[int, dict]:
+    """th -> the cp backfill's record (complaint / praise true/false on full text), from batches that pass check."""
+    import fulltext
+    got = {}
+    for name in sorted(n for n in fulltext.manifest() if n.startswith("c")):
+        if fulltext.check_batch(name)[0] == "done":
+            got.update({r["th"]: r for r in fulltext.read_out(name)})
+    return got
+
+
+def cp_effective(v: dict, th: int, ov: dict) -> dict:
+    """A cp verdict with the spot-check overrides (fulltext/cp_overrides.json) applied."""
+    o = ov.get(th, {})
+    return {**v, **{s: o[s] for s in CP_SIGNALS if s in o}}
+
+
+def apply_cp(out: Path, got: dict, source: dict) -> None:
+    """Overlay the cp verdicts on complaint / praise in the main-run records, so labels.parquet agrees with
+    signal_messages.parquet. Precedence fulltext_relabel > cp_backfill > main_run: a group1 relabel is never
+    touched. An added signal gets its evidence quote from signal_messages.parquet (the cp rows; the cp output's
+    own first quote if the table is older); a dropped one loses its evidence (and praise_target, which merge
+    then leaves empty). An added praise gets praise_target from merge's fallback (source "derived")."""
+    import fulltext
+    ov = fulltext.cp_overrides()
+    cp = {th: cp_effective(v, th, ov) for th, v in cp_verdicts().items()}
+    sm = out / "signal_messages.parquet"
+    quotes = {}
+    if sm.exists():
+        t = pd.read_parquet(sm, columns=["th", "signal", "quote", "source"])
+        t = t[(t.source == "cp_backfill") & t.quote.notna()]
+        quotes = t.drop_duplicates(["th", "signal"]).set_index(["th", "signal"]).quote.to_dict()
+    n = {"added": {}, "dropped": {}}
+    for th, v in cp.items():
+        d = got.get(th)
+        if d is None or source.get(th) == "fulltext_relabel":
+            continue
+        sigs = list(d.get("signals") or [])
+        for sig in CP_SIGNALS:
+            has, want = sig in sigs, bool(v.get(sig))
+            if has == want:
+                continue
+            if want:
+                sigs.append(sig)
+                q = quotes.get((th, sig)) or next(iter((v.get("signal_emails") or {}).get(sig) or []), {}).get("quote")
+                d.setdefault("evidence", {})[sig] = q
+                n["added"][sig] = n["added"].get(sig, 0) + 1
+            else:
+                sigs.remove(sig)
+                (d.get("evidence") or {}).pop(sig, None)
+                (d.get("signal_emails") or {}).pop(sig, None) if isinstance(d.get("signal_emails"), dict) else None
+                if sig == "praise" and "praise_target" in d:
+                    d["praise_target"] = None
+                n["dropped"][sig] = n["dropped"].get(sig, 0) + 1
+        d["signals"] = sigs
+    print(f"cp verdicts applied to {len(cp)} threads ({len(ov)} spot-check overrides): added {n['added']}, dropped {n['dropped']}")
+
+
+CP_SIGNALS = ["complaint", "praise"]
+
+
+def provenance(out: Path, label_source: pd.Series) -> pd.DataFrame:
+    """Where each full-run label came from, so training and evaluation can mask what a regime never asked:
+    batch, brief_version, input_mode, has_notice_period_dispute, has_signal_emails, the re-checks of
+    reduce_reason / praise_target, whether the digest hid messages (group1) and the cp backfill's full-text
+    complaint / praise verdicts (cp_*; not applied to `signals`)."""
+    batch = {}
+    for p in sorted((out / "out").glob("b*.jsonl")):
+        if re.fullmatch(r"b\d+", p.stem):
+            for line in open(p, encoding="utf-8"):
+                if line.strip():
+                    try:
+                        batch.setdefault(int(json.loads(line)["th"]), p.stem)
+                    except (json.JSONDecodeError, KeyError, ValueError):
+                        pass
+    idx = label_source.index
+    pr = pd.DataFrame(index=idx)
+    pr["batch"] = pd.Series(batch).reindex(idx)
+    pr["batch_num"] = pr.batch.str[1:].astype("Int64")
+    ft = label_source.eq("fulltext_relabel")
+    starts, names = zip(*REGIMES)
+    regime = pd.cut(pr.batch_num.astype(float), [*starts, np.inf], right=False, labels=names).astype(object)
+    pr["brief_version"] = np.where(ft, "v2.3_fulltext", regime)
+    pr["input_mode"] = np.select([ft, pr.batch_num < ORIGINAL_FROM], ["fulltext", "scrubbed_digest"], "original_digest")
+    pr["has_notice_period_dispute"] = ft | (pr.batch_num >= NOTICE_PERIOD_FROM).fillna(False).astype(bool)
+    pr["has_signal_emails"] = ft | (pr.batch_num >= SIGNAL_EMAILS_FROM).fillna(False).astype(bool)
+
+    def manifest_ids(folder: str) -> set:
+        f = out / folder / "manifest.json"
+        return {int(t) for t in json.loads(f.read_text(encoding="utf-8"))["threads"]} if f.exists() else set()
+    early = ~ft & (pr.batch_num <= RECHECK_UPTO).fillna(False).astype(bool)
+    pr["reduce_reason_rechecked"] = early & idx.isin(list(manifest_ids("reasons")))
+    pr["praise_target_rechecked"] = early & idx.isin(list(manifest_ids("praise")))
+    pr["digest_hid_messages"] = False
+    pr["cp_checked"] = False
+    pr["cp_complaint"] = pd.Series(pd.NA, index=idx, dtype="boolean")
+    pr["cp_praise"] = pd.Series(pd.NA, index=idx, dtype="boolean")
+    if (out / "fulltext").exists():
+        import fulltext
+        man = fulltext.manifest()
+        g1 = {t for n, ths in man.items() if n.startswith("g") and n != "g00" for t in ths}
+        pr["digest_hid_messages"] = idx.isin(list(g1))
+        pr["cp_override"] = pd.Series(None, index=idx, dtype=object)
+        ov = fulltext.cp_overrides()
+        for th, r in cp_verdicts().items():
+            if th in idx:
+                pr.loc[th, ["cp_checked", "cp_complaint", "cp_praise"]] = [True, bool(r.get("complaint")), bool(r.get("praise"))]
+                if th in ov:
+                    pr.loc[th, "cp_override"] = ov[th].get("reason")
+        pr["cp_checked"] = pr.cp_checked.astype(bool)
+    return pr
+
+
+def freeze(args) -> None:
+    """Snapshot labels.parquet as a named training-label version (<datasets>/<name>.parquet) with a JSON
+    manifest of counts per regime. Never overwrites a snapshot unless --force."""
+    import datetime as dt
+    import hashlib
+    import subprocess
+    src = args.out / "labels.parquet"
+    l = pd.read_parquet(src)
+    if "brief_version" not in l:
+        sys.exit("labels.parquet has no provenance columns: run `merge` first")
+    dest_dir = args.datasets or args.out.parent / "datasets"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{args.name}.parquet"
+    if dest.exists() and not args.force:
+        sys.exit(f"{dest} exists; pass --force to replace it")
+    l.to_parquet(dest)
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                                cwd=Path(__file__).parent).stdout.strip()
+    except OSError:
+        commit = None
+    has = lambda s: l.signals.map(lambda x: x is not None and s in list(x))  # noqa: E731
+    g1 = l[l.digest_hid_messages]
+    by = lambda c: {str(k): int(v) for k, v in l[c].value_counts(dropna=False).sort_index().items()}  # noqa: E731
+    ranges = {str(k): [g.batch.min(), g.batch.max()] for k, g in l[l.batch.notna()].groupby("brief_version")}
+    man = {
+        "name": args.name, "created": dt.datetime.now().isoformat(timespec="seconds"), "source": str(src),
+        "code_commit": commit, "sha256": hashlib.sha256(dest.read_bytes()).hexdigest(),
+        "threads": len(l), "columns": list(l.columns),
+        "brief_version": by("brief_version"), "batch_ranges": ranges, "input_mode": by("input_mode"),
+        "label_source": by("label_source"), "client_status": by("client_status"),
+        "has_notice_period_dispute": int(l.has_notice_period_dispute.sum()),
+        "has_signal_emails": int(l.has_signal_emails.sum()),
+        "reduce_reason_rechecked": int(l.reduce_reason_rechecked.sum()),
+        "praise_target_rechecked": int(l.praise_target_rechecked.sum()),
+        "group1": {"threads": len(g1), "relabelled": int(g1.label_source.eq("fulltext_relabel").sum()),
+                   "still_on_digest": int(g1.label_source.ne("fulltext_relabel").sum())},
+        "cp": {"checked": int(l.cp_checked.sum()),
+               "complaint_label_vs_cp": {"both": int((has("complaint") & l.cp_complaint.eq(True)).sum()),
+                                         "label_only": int((has("complaint") & l.cp_complaint.eq(False)).sum()),
+                                         "cp_only": int((~has("complaint") & l.cp_complaint.eq(True)).sum())},
+               "praise_label_vs_cp": {"both": int((has("praise") & l.cp_praise.eq(True)).sum()),
+                                      "label_only": int((has("praise") & l.cp_praise.eq(False)).sum()),
+                                      "cp_only": int((~has("praise") & l.cp_praise.eq(True)).sum())}},
+        "signals": {str(k): int(v) for k, v in l.signals.explode().dropna().value_counts().items()},
+        "note": args.note,
+    }
+    (dest_dir / f"{args.name}.manifest.json").write_text(json.dumps(man, indent=2), encoding="utf-8")
+    print(json.dumps({k: man[k] for k in ("threads", "brief_version", "input_mode", "label_source", "group1", "cp")}, indent=1))
+    print(f"-> {dest}")
+
+
 def merge(args) -> None:
     out = args.out
     s = pd.read_parquet(out / "sample.parquet").set_index("thread_id")
@@ -620,6 +804,7 @@ def merge(args) -> None:
                     if r["th"] in got:
                         got[r["th"]], source[r["th"]] = r, "fulltext_relabel"
         print("label_source:", pd.Series(source).value_counts().to_dict())
+        apply_cp(out, got, source)
     missing = sorted(set(s.index) - set(got))
     print(f"valid {len(got)} / {len(s)}; invalid {len(bad)}; missing {len(missing)}")
     for b in bad[:10]:
@@ -695,7 +880,15 @@ def merge(args) -> None:
     j["praise_target"] = np.where(~has_praise, None, np.where(llm_pt.notna(), llm_pt, derived))
     j["praise_target_source"] = np.where(~has_praise, None, np.where(llm_pt.notna(), "llm", "derived"))
     print("praise_target:", j.praise_target.value_counts().to_dict(), "| source:", j.praise_target_source.value_counts().to_dict())
+    has_praise = j.signals.map(lambda s: s is not None and "praise" in list(s))
+    bad_pt = has_praise != j.praise_target.notna()
+    if bad_pt.any():      # (praise in signals) == (praise_target is not None), after cp overlay and re-checks
+        sys.exit(f"praise_target out of step with praise on {bad_pt.sum()} threads: {list(j.index[bad_pt][:10])}")
     j["label_source"] = pd.Series(source).reindex(j.index).fillna("main_run")
+    if (out / "original").exists():      # the full run: record which labelling regime each row came from
+        prov = provenance(out, j.label_source)
+        j = j.drop(columns=[c for c in prov if c in j]).join(prov)
+        print("brief_version:", j.brief_version.value_counts().sort_index().to_dict())
     j["client_status"] = client_status(j)
     print("client_status:", j.client_status.value_counts().to_dict())
     j.reset_index().to_parquet(out / "labels.parquet")
@@ -734,14 +927,22 @@ def main() -> None:
     p.add_argument("--all", action="store_true", help="full run: every worthwhile thread, shuffled")
     p.add_argument("--batch-size", type=int, default=45, help="with --all: threads per batch")
     p.add_argument("--append", action="store_true", help="with --all: add only threads not yet in the run")
+    p.add_argument("--short-two-way", action="store_true",
+                   help="with --all: also the 2-message two-way threads (catalog short_two_way, from 2026-12-15)")
     p = sub.add_parser("merge")
     p.add_argument("--out", type=Path, required=True)
     p = sub.add_parser("compare")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--other", default="out_haiku", help="folder (inside --out) with the second model's labels")
     p.add_argument("--ref", default="out", help="folder (inside --out) with the reference labels")
+    p = sub.add_parser("freeze", help="snapshot labels.parquet as a named training-label version")
+    p.add_argument("--out", type=Path, required=True, help="the full_run folder")
+    p.add_argument("--name", default="labels_v1")
+    p.add_argument("--datasets", type=Path, help="default: <full_run>/../datasets")
+    p.add_argument("--note", default="")
+    p.add_argument("--force", action="store_true")
     args = ap.parse_args()
-    {"prep": prep, "merge": merge, "compare": compare}[args.cmd](args)
+    {"prep": prep, "merge": merge, "compare": compare, "freeze": freeze}[args.cmd](args)
 
 
 if __name__ == "__main__":

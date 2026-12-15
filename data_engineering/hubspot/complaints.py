@@ -8,8 +8,10 @@
         <work>/complaints.parquet; lists missing/invalid ids so those batches can be re-run
     python complaints.py sample --work <dir> --n 200 --out <xlsx>
         stratified validation sample for hand-labelling (+ blind judge input <work>/judge/sample.jsonl)
-    python complaints.py score  --work <dir> --judge <jsonl> [--human <xlsx>]
-        agreement of the classifier with the blind judge and/or the human labels
+    python complaints.py score  --work <dir> --judge <jsonl> [--human <xlsx>] [--run <full_run>] [--write <parquet>]
+        agreement of the classifier with the blind judge and/or the human labels: precision / recall weighted
+        to the complaint net, by stratum and writer, target / severity / churn_threat; with --run, the full
+        run's thread labels (signal_messages.parquet) for the same messages
 """
 
 from __future__ import annotations
@@ -294,13 +296,98 @@ def score(args) -> None:
         print(f"  is_complaint weighted to population: {(agree * wt).sum() / wt.sum():.1%}")
         s.reset_index().to_parquet(w / "sample_judged.parquet")
     if args.human:
-        h = pd.read_excel(args.human).set_index("id")
-        h = h[h["human_is_complaint (Y/N)"].isin(["Y", "N"])]
-        s2 = s.join(h[["human_is_complaint (Y/N)", "human_target"]], how="inner")
-        hm = s2["human_is_complaint (Y/N)"].eq("Y")
-        print("classifier vs human:")
-        print("  is_complaint", agreement(s2.is_complaint, hm))
-        print("  target", agreement(s2.target[hm], s2.human_target[hm]))
+        score_human(s, args)
+
+
+def prf(model: pd.Series, human: pd.Series, wt: pd.Series | None = None) -> str:
+    """Precision / recall / accuracy of a yes/no model column against the human one (weighted if wt given)."""
+    wt = pd.Series(1.0, index=model.index) if wt is None else wt
+    m, h = model.astype(bool), human.astype(bool)
+    tp, fp, fn = (wt * (m & h)).sum(), (wt * (m & ~h)).sum(), (wt * (~m & h)).sum()
+    p = tp / (tp + fp) if tp + fp else float("nan")
+    r = tp / (tp + fn) if tp + fn else float("nan")
+    acc = (wt * (m == h)).sum() / wt.sum()
+    return f"precision {p:.1%}  recall {r:.1%}  accuracy {acc:.1%}  (tp {int((m & h).sum())}, fp {int((m & ~h).sum())}, fn {int((~m & h).sum())}, n {len(m)})"
+
+
+def score_human(s: pd.DataFrame, args) -> None:
+    """The classifier (and the blind judge, and the full run's thread labels if --run) against the hand labels.
+    The sample is stratified on the classifier's own answer, so `weight` (stratum size / sampled) gives figures
+    for all complaint-net candidates. Recall is only within the keyword net: complaints it missed are not here."""
+    h = pd.read_excel(args.human).set_index("id")
+    h = h[h["human_is_complaint (Y/N)"].isin(["Y", "N"])]
+    cols = ["human_is_complaint (Y/N)", "human_target", "human_severity", "human_churn_threat (Y/N)", "reviewer_comment"]
+    s2 = s.join(h[cols], how="inner")
+    c = pd.read_parquet(args.work / "complaints.parquet", columns=["id", "raised_by"]).set_index("id")
+    s2 = s2.join(c)
+    hy = s2["human_is_complaint (Y/N)"].eq("Y")
+    my = s2.is_complaint.eq(True)
+    pd.set_option("display.width", 200)
+    print(f"\nclassifier vs human ({len(s2)} hand-labelled messages; {hy.sum()} complaints by hand)")
+    print("  is_complaint, as sampled:       ", prf(my, hy))
+    print("  is_complaint, weighted to net:  ", prf(my, hy, s2.weight))
+    if "judge_is_complaint" in s2:
+        print("  blind judge vs human, weighted: ", prf(s2.judge_is_complaint.eq(True), hy, s2.weight))
+    print("  by who wrote it (raised_by):")
+    for rb, g in s2.groupby("raised_by"):
+        print(f"    {rb:7s}", prf(g.is_complaint.eq(True), g["human_is_complaint (Y/N)"].eq("Y"), g.weight))
+    st = s2.assign(hy=hy).groupby("stratum").agg(n=("hy", "size"), human_yes=("hy", "mean"), weight=("weight", "first"))
+    print("\n  per stratum (the classifier's answer): share the human called a complaint")
+    print(st.sort_values("n", ascending=False).round(2).to_string().replace("\n", "\n    "))
+    both = my & hy
+    print(f"\n  where both say complaint (n={both.sum()}):")
+    print("    target  ", agreement(s2.target[both], s2.human_target[both]))
+    if "target_2" in s2:
+        t2 = (s2.target == s2.human_target) | (s2.target_2 == s2.human_target)
+        print(f"    target or target_2 = human target: {t2[both].mean():.1%}")
+    print("    severity", agreement(s2.severity[both], s2.human_severity[both]))
+    order = {"low": 0, "medium": 1, "high": 2}
+    d = (s2.severity.map(order) - s2.human_severity.map(order))[both].dropna()
+    print(f"    severity: model higher {(d > 0).mean():.0%}, lower {(d < 0).mean():.0%}")
+    print(pd.crosstab(s2.severity[both], s2.human_severity[both]).to_string().replace("\n", "\n      ").join(["      ", ""]))
+    print("    target confusion (model rows, human columns), mismatches only:")
+    mm = s2[both & (s2.target != s2.human_target)]
+    print(mm.groupby(["target", "human_target"]).size().sort_values(ascending=False).to_string().replace("\n", "\n      ").join(["      ", ""]))
+    ct = s2.churn_threat.eq(True)
+    print("\n  churn_threat, all messages:      ", prf(ct, s2["human_churn_threat (Y/N)"].eq("Y")))
+    print("  churn_threat, weighted:          ", prf(ct, s2["human_churn_threat (Y/N)"].eq("Y"), s2.weight))
+    if args.run:
+        score_against_run(s2, hy, args.run)
+    if args.write:
+        out = s2.assign(human_complaint=hy).reset_index()
+        out.to_parquet(args.write)
+        print(f"\nwrote {args.write}")
+
+
+def score_against_run(s2: pd.DataFrame, hy: pd.Series, run: Path) -> None:
+    """The full run's thread labels for the same messages. Message level: is the email one of the thread's
+    complaint emails in signal_messages.parquet (best source per thread: group1 > cp > main run > single email).
+    Thread level: does the thread carry `complaint` at all. Human N with a complaint thread is not a false
+    positive at thread level (another email may complain), so only the message level gets a precision."""
+    import fulltext
+    sm = pd.read_parquet(run / "signal_messages.parquet")
+    cm = sm[sm.signal == "complaint"]
+    lab = pd.read_parquet(run / "labels.parquet", columns=["thread_id", "signals", "label_source"]).set_index("thread_id")
+    # cp verdicts (complaint true/false on full text) are not in labels.parquet: apply them here
+    cp = {}
+    for name in (n for n in fulltext.manifest() if n.startswith("c")):
+        if fulltext.check_batch(name)[0] == "done":
+            cp.update({r["th"]: bool(r.get("complaint")) for r in fulltext.read_out(name)})
+    inrun = s2.thread_id.isin(lab.index)
+    g, h = s2[inrun], hy[inrun]
+    lab_c = g.thread_id.map(lambda t: "complaint" in list(lab.signals[t] if lab.signals[t] is not None else []))
+    thr = pd.Series([cp.get(t, l) for t, l in zip(g.thread_id, lab_c)], index=g.index)
+    # per-email rows exist where a source listed the emails: b369+, cp, group1 relabels, single client email
+    covered = g.thread_id.isin(cm.th) | (~thr)
+    msg = g.mkey.isin(cm.mkey)
+    print(f"\nfull run (thread labels) vs human: {inrun.sum()} of {len(s2)} messages are in run threads")
+    print(f"  thread has complaint (labels.parquet + cp verdicts), recall of human complaints: {thr[h].mean():.1%} "
+          f"(n={h.sum()}); without cp: {lab_c[h].mean():.1%}")
+    print(f"  human 'not a complaint' messages in a complaint thread: {thr[~h].mean():.1%} (n={(~h).sum()}; "
+          "not an error at thread level)")
+    print(f"  message level, threads with per-email rows ({covered.sum()} messages; group1 threads not yet relabelled have none):")
+    print("    message is a complaint email:          ", prf(msg[covered], h[covered]))
+    print("    message is a complaint email, weighted:", prf(msg[covered], h[covered], g.weight[covered]))
 
 
 def main() -> None:
@@ -321,6 +408,8 @@ def main() -> None:
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--judge", type=Path)
     p.add_argument("--human", type=Path)
+    p.add_argument("--run", type=Path, help="full_run folder: also score its thread labels against the human ones")
+    p.add_argument("--write", type=Path, help="write the joined human + model table here (parquet)")
     args = ap.parse_args()
     {"prep": prep, "merge": merge, "sample": sample, "score": score}[args.cmd](args)
 

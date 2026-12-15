@@ -23,6 +23,7 @@ the first name of a non-staff person in the thread (a client contact, a Cloudsta
 not linked (`participant_clash`).
 
     python staff_mentions.py --work <pipeline dir> [--engagement <xlsx>] [--out <dir>] [--sample N]
+    python staff_mentions.py --work <pipeline dir> --score     # precision per stratum from the hand-check workbook
 
 Writes <out>/staff_mentions.parquet (one row per message x match), <out>/thread_staff.parquet (one row per
 thread x linked staff member) and, with --sample, a review workbook for hand-checking. Local only: the
@@ -470,12 +471,52 @@ def thread_level(m: pd.DataFrame) -> pd.DataFrame:
     return t
 
 
-def review_sample(m: pd.DataFrame, n: int, path: Path) -> None:
-    """Rows to hand-check: name links by type and how they were resolved, plus ambiguous and clash rows."""
+LINKED_STRATA = ["name_unique", "full_name", "name_tiebreak", "fuzzy"]
+
+
+def name_strata(m: pd.DataFrame) -> pd.DataFrame:
+    """Name matches (not address matches) with the review stratum: linked by type and how resolved, or the
+    reason it was left unlinked (ambiguous, client_name_clash, participant_clash)."""
     names = m[m.match.isin(["full_name", "name"])].copy()
     names["stratum"] = np.select(
         [names.status.ne("linked"), names.fuzzy, names.match.eq("full_name"), names.how.eq("unique")],
         [names.status, "fuzzy", "full_name", "name_unique"], default="name_tiebreak")
+    return names
+
+
+def score(m: pd.DataFrame, path: Path) -> None:
+    """Hand-check results. Linked strata: precision (share y of y/n). Unlinked strata: the share where leaving
+    the name unlinked was right. Each stratum is weighted by its size among all name matches, so the overall
+    linked precision applies to every name link. Address matches (sender / recipient) are not sampled."""
+    h = pd.read_excel(path, sheet_name="check")
+    h["ans"] = h["correct (y/n/unsure)"].astype(str).str.strip().str.lower()
+    sizes = name_strata(m).stratum.value_counts()
+    done = h[h.ans.isin(["y", "n", "unsure"])]
+    print(f"{len(done)} of {len(h)} rows checked ({(done.ans == 'unsure').sum()} unsure)\n")
+    rows = []
+    for st, g in h.groupby("stratum"):
+        d = g[g.ans.isin(["y", "n"])]
+        rows.append({"stratum": st, "kind": "linked" if st in LINKED_STRATA else "left unlinked",
+                     "population": int(sizes.get(st, 0)), "sampled": len(g), "checked": len(d),
+                     "unsure": int(g.ans.eq("unsure").sum()), "right": int(d.ans.eq("y").sum()),
+                     "share_right": d.ans.eq("y").mean() if len(d) else np.nan})
+    t = pd.DataFrame(rows).sort_values(["kind", "population"], ascending=[True, False])
+    print(t.to_string(index=False, float_format=lambda x: f"{x:.1%}"))
+    lk = t[(t.kind == "linked") & (t.checked > 0)]
+    if len(lk):
+        cover = lk.population.sum() / sizes.reindex(LINKED_STRATA).sum()
+        p = (lk.share_right * lk.population).sum() / lk.population.sum()
+        print(f"\nname-link precision, weighted by stratum size: {p:.1%} (strata checked cover {cover:.0%} of name links)")
+    else:
+        print("\nno linked rows checked yet: name-link precision unknown")
+    notes = done[done.note.notna() & done.note.astype(str).str.strip().ne("")]
+    if len(notes):
+        print("\nnotes:\n" + notes[["stratum", "ans", "written", "staff_name", "note"]].to_string(index=False))
+
+
+def review_sample(m: pd.DataFrame, n: int, path: Path) -> None:
+    """Rows to hand-check: name links by type and how they were resolved, plus ambiguous and clash rows."""
+    names = name_strata(m)
     per = max(1, n // names.stratum.nunique())
     s = pd.concat([g.sample(min(len(g), per), random_state=7) for _, g in names.groupby("stratum")])
     s = s[["stratum", "client", "when", "party", "context", "written", "snippet", "status", "how",
@@ -499,9 +540,13 @@ def main() -> None:
     ap.add_argument("--out", type=Path)
     ap.add_argument("--sample", type=int, default=0, help="rows in the hand-check workbook (0 = none)")
     ap.add_argument("--sample-only", action="store_true", help="only rebuild the hand-check workbook")
+    ap.add_argument("--score", action="store_true", help="score the filled hand-check workbook")
     a = ap.parse_args()
     out = a.out or a.work / "staff_mentions"
     out.mkdir(parents=True, exist_ok=True)
+    if a.score:
+        score(pd.read_parquet(out / "staff_mentions.parquet"), REVIEW_XLSX)
+        return
     if a.sample_only:
         review_sample(pd.read_parquet(out / "staff_mentions.parquet"), a.sample or 240, REVIEW_XLSX)
         return

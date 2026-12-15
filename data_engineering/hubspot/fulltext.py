@@ -133,6 +133,13 @@ def headers() -> dict[int, tuple[str, dict]]:
     return h
 
 
+def cp_overrides() -> dict[int, dict]:
+    """Hand overrides of cp verdicts after a spot-check (fulltext/cp_overrides.json): th -> {signal: bool,
+    "reason": ...}. Used by `table` and by thread_sample.py merge, so both drop the same signals."""
+    f = FT / "cp_overrides.json"
+    return {int(k): v for k, v in json.loads(f.read_text(encoding="utf-8")).items()} if f.exists() else {}
+
+
 def labels() -> dict[int, dict]:
     """th -> the main run's label record (full_run/out)."""
     old = {}
@@ -402,6 +409,7 @@ def table(args) -> None:
     fkey = {(r.name, r.th, r.msg_no): r.mkey for r in fix.itertuples()}
     man = manifest()
     dropped = 0
+    ov = cp_overrides()
     for prefix, source in (("g", "fulltext_relabel"), ("c", "cp_backfill")):
         for name in sorted(n for n in man if n.startswith(prefix) and n != "g00"):
             if check_batch(name)[0] != "done":
@@ -414,6 +422,8 @@ def table(args) -> None:
                         continue
                     decided.add((th, sig))
                     items = (r.get("signal_emails") or {}).get(sig, [])
+                    if prefix == "c" and ov.get(th, {}).get(sig) is False:
+                        items = []          # spot-checked: not this signal (cp_overrides.json)
                     dropped += not items and sig in (old.get(th, {}).get("signals") or [])
                     for x in items:
                         rows.append({"th": th, "signal": sig, "mkey": fkey.get((name, th, x["n"])), "quote": x["quote"], "source": source})

@@ -143,7 +143,7 @@ def staff_mentions() -> dict:
                        "name unlinked, was that right?",
         "file": HUB / "Staff mentions - validation sample.xlsx", "sheet": "check", "key": ["thread_id", "mkey"],
         "make": 'python data_engineering/hubspot/staff_mentions.py --work "<OneDrive>/work/pipeline" --sample-only',
-        "score": "No scoring script yet: precision = share of 'y' among linked rows, per stratum.",
+        "score": 'python data_engineering/hubspot/staff_mentions.py --work "<OneDrive>/work/pipeline" --score',
         "show": [
             {"kind": "title", "col": "written"},
             {"kind": "meta", "cols": [["client", "Client"], ["when", "Sent"], ["party", "Written by"],
@@ -165,38 +165,48 @@ def staff_mentions() -> dict:
 
 
 def thread_validation() -> dict:
-    from thread_sample import OUTCOMES, REDUCE_REASON_HELP, REDUCE_REASONS, SENTIMENT, TOPICS
-    from validate import CHECK_SIGNALS, OUTCOME_MEANING
+    from schema_v3 import (COMPLAINT_SEVERITY, COMPLAINT_TARGETS, NATURE, PRAISE_TARGETS, REDUCE_REASONS, SENTIMENT,
+                           SIGNALS, SUBTOPICS, TOPICS)
+    from validate import CHECK_SIGNALS
+    subs = [{"value": s, "help": f"{t}: {h}"} for t, ss in SUBTOPICS.items() for s, h in ss.items()]
+    subs = list({o["value"]: o for o in subs}.values()) + [{"value": "other", "help": "none of the topic's subtopics"}]
     return {
         "id": "threads", "title": "Thread labels",
-        "description": "Label whole email threads the way the LLM run did (topic, outcome, sentiment, signals). "
-                       "Blind: the LLM's labels are in a hidden sheet.",
+        "description": "Label whole email threads with schema v3 (topic, subtopic, nature, sentiment, signals and their "
+                       "details). The first line of each thread is the client's record at the time. Blind: the "
+                       "model's labels are in a hidden sheet.",
         "file": HUB / "Thread labels - validation sample.xlsx", "sheet": "validate", "key": ["th"],
-        "make": 'python data_engineering/hubspot/thread_sample.py merge --out "<OneDrive>/work/full_run"  then  '
-                'python data_engineering/hubspot/validate.py sample --run "<OneDrive>/work/full_run"',
+        "make": 'python data_engineering/hubspot/build_training_table.py  then  '
+                'python data_engineering/hubspot/validate.py sample',
         "score": "python data_engineering/hubspot/validate.py score",
         "show": [{"kind": "meta", "cols": [["client", "Client"], ["th", "Thread"]]},
                  {"kind": "thread", "col": "thread"}],
         "thread_col": "th",
         "fields": [
             {"type": "choice", "col": "topic", "label": "Main topic", "required": True, "options": opts(TOPICS, TOPICS)},
-            {"type": "choice", "col": "outcome", "label": "Where does the thread end up?", "required": True,
-             "options": opts(OUTCOMES, OUTCOME_MEANING)},
+            {"type": "choice", "col": "subtopic", "label": "Subtopic (of the main topic)", "required": True, "options": subs},
+            {"type": "choice", "col": "topic_2", "label": "Second, different topic (optional)", "options": opts(TOPICS, TOPICS)},
+            {"type": "choice", "col": "nature", "label": "Who is talking?", "required": True, "options": opts(NATURE, NATURE)},
             {"type": "choice", "col": "client_sentiment", "label": "Client's tone overall", "required": True,
              "options": opts(SENTIMENT)},
             {"type": "flags", "cols": CHECK_SIGNALS, "label": "Which of these does the thread show?", "required": True,
-             "options": [{"value": s, "help": SIGNAL_HELP.get(s, "")} for s in CHECK_SIGNALS]},
+             "options": [{"value": s, "help": SIGNALS[s]} for s in CHECK_SIGNALS]},
+            {"type": "choice", "col": "complaint_target", "label": "Complaint about whom?", "required": True,
+             "when": {"complaint": ["Y"]}, "options": opts(COMPLAINT_TARGETS)},
+            {"type": "choice", "col": "complaint_severity", "label": "How severe?", "required": True,
+             "when": {"complaint": ["Y"]}, "options": opts(COMPLAINT_SEVERITY, COMPLAINT_SEVERITY)},
+            {"type": "choice", "col": "praise_target", "label": "Praise for whom?", "required": True,
+             "when": {"praise": ["Y"]}, "options": opts(PRAISE_TARGETS)},
             {"type": "choice", "col": "reduce_reason", "label": "Why is staff being reduced?", "required": True,
-             "when": {"reduce_staff": ["Y"]}, "options": opts(REDUCE_REASONS, REDUCE_REASON_HELP)},
+             "when": {"reduce_staff": ["Y"]}, "options": opts(REDUCE_REASONS, REDUCE_REASONS)},
             {"type": "text", "col": "notes", "label": "Notes (optional)"},
         ],
         "reveal_sheet": {"sheet": "model", "key": "th"},
-        "reveal": ["model:llm_topic", "model:outcome", "model:client_sentiment", "model:signals", "model:reduce_reason"],
-        "compare": [{"col": "topic", "model": "model:llm_topic", "kind": "eq"},
-                    {"col": "outcome", "model": "model:outcome", "kind": "eq"},
-                    {"col": "client_sentiment", "model": "model:client_sentiment", "kind": "eq"},
-                    {"col": "reduce_reason", "model": "model:reduce_reason", "kind": "eq"}]
-                   + [{"col": s, "model": "model:signals", "kind": "contains"} for s in CHECK_SIGNALS],
+        "reveal": ["model:pool", "model:topic", "model:subtopic", "model:nature", "model:client_sentiment",
+                   "model:signals", "model:praise_target", "model:reduce_reason"],
+        "compare": [{"col": c, "model": f"model:{c}", "kind": "eq"}
+                    for c in ["topic", "subtopic", "nature", "client_sentiment", "praise_target", "reduce_reason"]]
+                   + [{"col": s, "model": "model:signals", "kind": "contains"} for s in CHECK_SIGNALS if s != "churn_threat"],
     }
 
 

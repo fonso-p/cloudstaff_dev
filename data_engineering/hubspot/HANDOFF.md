@@ -1,8 +1,53 @@
-# Handoff: HubSpot email analysis (as of 2026-12-07)
+# Handoff: HubSpot email analysis (as of 2026-12-15)
 
-This file is for a new Claude session continuing this work. Read it first, then `data_engineering/CATALOG.md` (the Hubspot section). The memory note `hubspot-email-tab` covers the same ground in short form.
+This file is for a new Claude session continuing this work. Read it first, then `CLAUDE_HANDOFF_PLAN.md` (the active engineering plan for 2026 hardening, Schema v3, 2021–2025 backfill, and GPU-first production ML), `ML_TRANSITION_PLAN.md`, and `data_engineering/CATALOG.md` (the Hubspot section). The memory note `hubspot-email-tab` covers the same ground in short form.
 
-## Where things stand (2026-12-07)
+## Strategic update (2026-12-15)
+
+- **Next phase plan ready:** `CLAUDE_HANDOFF_PLAN.md` and the updated `ML_TRANSITION_PLAN.md` reflect user decisions on 2026-12-15:
+  - 2021–2025 will come from HubSpot (early 2026 likely HubSpot, may change later) → decouple ingestion via a canonical `raw_emails.parquet` schema and stable `thread_key`.
+  - **Ready GPU available** (Claude Teams fine; external API undecided) → shift to a GPU-first two-tier architecture: Tier 1 **ModernBERT + LightGBM** clearing routine threads, Tier 2 **local vLLM** with constrained JSON on flagged/uncertain threads, Claude Teams for QA audits.
+  - Short-term targets are **predictive churn modeling** + **operational alerts**, structured as a **multi-BU feature store**.
+  - **Drop `outcome` from the LLM** (derive from internal systems); add `churn_threat`, `complaint_target`, `complaint_severity`; fix the 2-message two-way thread blind spot in `catalog.py`/`followup.py`; use historical **SC Engagement Lists** for point-in-time `client_status`, headcount, tenure, and staff pools; fix evaluation leakage in `offload_baseline.py`.
+  - Check & score the ~200 existing human-labeled threads before adding rare-signal & hard-negative validation samples.
+
+## Plan progress (CLAUDE_HANDOFF_PLAN.md execution order)
+
+- **Step 1 (WS 1.1 + 1.3), done 2026-12-15, not committed.** See the FULL_RUN.md log row of that date for the numbers.
+  - The "~200 human-labelled threads" are really the 217 hand-labelled **complaint messages** (`Client complaints - validation sample.xlsx`, all done). Staff mentions: 17 of 238 done (all in the `ambiguous` stratum, so name-link precision is still unmeasured). `Thread labels - validation sample.xlsx` was never built, so there are **0 human thread labels**. WS 1.2 has to start that workbook, not append to it.
+  - `complaints.py score --human ... --run <full_run> --write <parquet>`: weighted precision / recall, by stratum and writer, target / severity / churn_threat, and the full run's thread labels against the same messages. Output in `work/validation/complaints_scored.parquet`.
+  - `staff_mentions.py --work <pipeline> --score`: precision per stratum, weighted by stratum size.
+  - `thread_sample.py merge` adds provenance columns. `thread_sample.py freeze` writes `work/datasets/labels_v1.parquet` plus its manifest (snapshot taken with group1 at g070; re-freeze as v2 when group1 is done).
+  - For schema v3: the thread run's `complaint` is narrower than the human definition. Staff performance and billing complaints often carry only `staff_performance_issue` / `payment_problem` / `price_or_cost_pushback`. The complaint classifier over-calls `churn_threat` (precision 38%) and severity (rates higher 30% of the time).
+  - **User decisions 2026-12-15 (after step 1):**
+    - `merge` applies the cp verdicts to `signals` (fulltext_relabel > cp_backfill > main_run): 10 complaint and 59 praise added (evidence from signal_messages.parquet), 25 complaint and 11 praise dropped. 26 of the 85 cp praise additions were overridden after a hand spot-check (`fulltext/cp_overrides.json`; see the FULL_RUN.md log). `validate()` rejects topic_2 == topic (19 records repaired). `merge` stops if praise and praise_target disagree. `labels.parquet` now agrees with `signal_messages.parquet`, except 213 complaint / 33 praise group1 threads not yet relabelled (no per-email rows). `labels_v1` was re-frozen.
+    - Go ahead on `labels_v1` without waiting for group1. The training table masks `digest_hid_messages & label_source != "fulltext_relabel"` (1,043 threads) for signal training and eval.
+    - For 1.2 and schema v3: build the thread validation workbook from scratch (rare-signal positives + hard negatives). `complaint` is orthogonal to the staff / billing signals, plus a composite `any_client_friction` target for Tier 1. Tighten `churn_threat` to account-level exit risk (the false positives in `complaints_scored.parquet` are negatives). `complaint_severity` becomes a rubric binary: routine_friction vs severe_escalation.
+- **Step 2 (WS 2.2, 2.3, 2.4), done 2026-12-15, not committed.**
+  - **thread_key (`thread_key.py`, written by `threads.py` to `threads/thread_keys.parquet`):** "t" + sha256 of the thread's smallest link node (`mkey|normalised subject`; an mkey alone can sit in two threads with different subjects). 140,878 threads keyed on content and all 19,907 labelled ones; 23,730 short/template-only threads fall back to a row-based key (not stable across exports). `thread_key.py map --old --new [--rows-match]` maps old thread_id to new: same key, then mkey, then the mkey's text hash (the sender part changes when more data surrounds a newest message), then rows (same export only). Self-map 100%; a 2-row-group partial rebuild maps 100% / 98.7% (text stage) right.
+  - **2-message threads (`catalog.py`):** `worthwhile` unchanged (17,710). New `short_two_way` (exactly 2 messages, both sides, client 10+ words or complaint keyword / apology): 2,070 threads, 452 clients; `useful` = either; tier "two (2)". Not labelled yet: `thread_sample.py prep --all --append --short-two-way` stages them as `run_group = short_two_way`. followup.py not extended (optional in the plan).
+  - **signals.py rebuilt** (old output in `pipeline/signals_before_2026-12-15/`, catalog in `catalog_before_2026-12-15/`; `unanswered.parquet` carried over unchanged). Pasted Cloudstaff emails dropped from `own` (146 messages, 31,632 chars; complaint_kw 3,851 → 3,840). `message_signals` gains `sent_utc`, `utc_approx`. **message_utc now learns each quoter's zone with daylight saving** (`CANDIDATE_ZONES`; 3,511 quoters) where it fits as well as a fixed offset: the fixed offset made reply pairs worse than the old Manila rule (plausible 93.3% vs 94.6% on the same pairs). Reply pairs use each copy's own UTC time: 51,115 pairs (was 42,579), plausible 94.9% on the common pairs; median reply 3.42 h → 2.76 h, within 4 h 51.8% → 55.6% (exact/learned only: 2.07 h, 61.1%). The labeller's thread view and future wave staging pick up the zone change through `message_utc`.
+  - **client_context.py:** point-in-time context from the SC Engagement List, which is cumulative (31,331 engagements, starts from 2014, 2,000–3,800 disengagements a year), so no older lists are needed. Cleaning as in the seat-churn notebook (21,271 external engagements, 2,394 clients). Per (client, date): active_headcount, client_status_pit (adds `boomerang_inactive`), tenure_months, days_to_first_start, months_since_last_end, headcount_delta_90d/180d, spells, capped_at_export; `staff_pool()` for ±30-day staff. `client_context.py threads` → `full_run/client_context.parquet`. Agrees with the MyStaff `client_status` on 99.5%; the differences are 56 boomerang clients MyStaff calls existing and 37 MyStaff prospects that have no external engagement. 87% of "prospects" have staff start within 90 days (median 27 days): mostly signed clients still recruiting. `labels.parquet` keeps the MyStaff `client_status`; the training table joins client_context.
+- **Step 3 (WS 3.1, 3.2) + 1.2 + 4.1 code, 2026-12-15.**
+  - **`schema_v3.py`:** the 10 locked rules plus polite thanks vs real praise. Pydantic models: Tier1Labels, Tier2Labels, FullLabels (speaker checks need the message parties). `json_schema(kind)` is for vLLM guided_json. `brief_v3(mode)` is BRIEF_V3. `from_v2` maps v2 labels and masks what v2 never asked. Also `crm_header`, `any_client_friction`, `churn_risk_v3`. `check-v2`: every v2 subtopic maps; all 19,907 mapped rows pass Tier 1 validation; any_client_friction 25.0%.
+  - **`build_training_table.py`** → `work/datasets/train_v1.parquet` + manifest:
+    - full text rebuilt from message_signals (`fulltext.build_texts`; no `batches/` digests) with the CRM header on top;
+    - `f_*` tabular features, `y_*` v3 labels, `mask_*` regime masks, `is_fulltext_label`;
+    - client-hash split 70/15/15 (train/cal/test), `temporal_holdout` = last message from 2026-09-15.
+    - First build started 2026-12-15; check its manifest.
+  - **`validate.py` rewritten for v3:**
+    - `sample` draws from train_v1 cal+test clients with signals not masked;
+    - pools: rare positives, exit_proxy, common positives, three kinds of hard negatives, random;
+    - each row stores its pool and weight;
+    - `score` reports weighted P/R. `labeler/datasets.py` "Thread labels" uses the v3 fields.
+    - Workbook not built yet: run `python validate.py sample` once train_v1 exists.
+  - **`offload_baseline.py` made leak-free:**
+    - reads train_v1 and fits TF-IDF on train only;
+    - picks cutoffs on cal and reports on test;
+    - respects the masks.
+    - Not run: the user said no training for now; this covers Step 5 too.
+
+## Where things stand (2026-12-07 to 2026-12-15)
 
 - **Full LLM labelling run:** All 443 batches done (19,907 threads), 0 invalid: main run complete 2026-12-14 (wave 45, b434–b442). From b369 `wave` orders messages by reply links (who quoted whom) before UTC times (`msg_order.py`; FULL_RUN.md 2026-12-11). From b369 the brief (v2.3) also asks `signal_emails` (for every signal, every message that shows it). Full-text backfills: cp (c01–c50, complaint/praise and their emails for 1,598 threads) is done (2026-12-15); group1 (`fulltext.py` g001–g211, full relabel of 1,548 threads with hidden messages) is running: g001–g070 done 2026-12-15, `merge` overlays passing group1 batches onto labels.parquet (`label_source`); `fulltext.py table` builds `signal_messages.parquet`. See FULL_RUN.md 2026-12-11. From b339 the brief (v2.2) has two more reduce_reason values (resigned_not_replaced, service_or_billing_dissatisfaction), a bare "business reasons" counts as not_stated, a new `notice_period_dispute` signal (not backfilled) and a `praise_target` key (staff / cloudstaff / both). The 676 reduce_staff reasons and the 491 praise targets in b000–b338 were re-checked on original text and applied (2026-12-10); see "Re-checking reduce_reason" in FULL_RUN.md. `labels.parquet` is current (all 19,907 threads, merged 2026-12-15, with `client_status` from MyStaff dates; LABEL_CATALOG.md describes every field). Carry on with `FULL_RUN.md` (runbook and status log). Run more waves only when the user asks.
 - **Client Thread Explorer:** rebuilt 2026-12-07 with the LLM labels. A **Show labels** button puts each thread's labels beside the conversation. See `explorer/README.md`.

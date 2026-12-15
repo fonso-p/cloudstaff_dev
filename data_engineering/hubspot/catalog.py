@@ -7,7 +7,8 @@ Writes <out>/thread_catalog.parquet and prints the summary tables.
 
 Thread topic comes from the subject (all subjects in the thread) by the first matching rule below,
 so order matters. `worthwhile` = a client is matched, both Cloudstaff and the client wrote, at least
-3 messages, not a template / system thread, and not mainly embedded-staff work output.
+3 messages, not a template / system thread, and not mainly embedded-staff work output. `short_two_way` = the
+same with exactly 2 messages (client wrote 10+ words, or a complaint keyword / apology); `useful` = either.
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ TOPICS = [
                           r"follow.?up on our|great connecting|reduc\w+ (cost|admin)|billable hours|scaling"),
 ]
 TOPIC_RES = [(k, re.compile(p, re.I)) for k, p in TOPICS]
+SHORT_MIN_WORDS = 10
 CS_DISPLAY = re.compile(r"\(\s*[A-Za-z]{3,}\s*\)")  # Cloudstaff display names: "Anna Corazon (AnnaF) Flores"
 
 
@@ -92,14 +94,22 @@ def main() -> None:
     real_client = cat.client_msgs - cat.embedded_guess_msgs
     client_side = cat.client_msgs + cat.get("staff_msgs", 0)
     cat["two_way"] = (real_client > 0) & (cat.cs_msgs > 0)
-    cat["worthwhile"] = (
-        cat.client.notna() & cat.two_way & (cat.messages >= 3) & (cat.template_share < 0.5)
+    base = (
+        cat.client.notna() & cat.two_way & (cat.template_share < 0.5)
         & ~cat.topic.isin(["system", "lead_alert", "staff_work_output"])
         & (cat.embedded_staff_msgs < client_side.clip(lower=1) * 0.5)
     )
+    cat["worthwhile"] = base & (cat.messages >= 3)      # the 2026 v1 definition: unchanged, keeps counts comparable
+    # 2-message exchanges (one client email, one Cloudstaff reply): a short complaint or a termination notice
+    # with a single reply. Neither worthwhile (3+ messages) nor unanswered (followup.py: no Cloudstaff reply),
+    # so they were dropped from both until 2026-12-15. Kept when the client wrote 10+ words or a complaint
+    # keyword / apology fires.
+    cat["short_two_way"] = base & (cat.messages == 2) & (
+        (cat.words_client >= SHORT_MIN_WORDS) | (cat.complaint_kw_msgs > 0) | (cat.apologies > 0))
+    cat["useful"] = cat.worthwhile | cat.short_two_way
     cat["tier"] = pd.cut(
-        cat.messages.where(cat.worthwhile, 0), [-1, 0, 4, 9, 10_000],
-        labels=["not useful", "short (3-4)", "medium (5-9)", "long (10+)"],
+        cat.messages.where(cat.useful, 0), [-1, 0, 2, 4, 9, 10_000],
+        labels=["not useful", "two (2)", "short (3-4)", "medium (5-9)", "long (10+)"],
     )
     args.out.mkdir(parents=True, exist_ok=True)
     cat.reset_index().drop(columns=["subjects"]).assign(subjects=cat.subjects.map(" | ".join).values) \
@@ -118,6 +128,9 @@ def main() -> None:
     w = cat[cat.worthwhile]
     print(f"\nworthwhile threads: {len(w):,} ({len(w) / len(cat):.1%} of threads) holding {w.messages.sum():,} messages "
           f"({w.messages.sum() / cat.messages.sum():.1%}); clients covered {w.client.nunique():,}")
+    s = cat[cat.short_two_way]
+    print(f"short two-way threads (2 messages): {len(s):,}, {s.client.nunique():,} clients; "
+          f"useful = worthwhile + short: {cat.useful.sum():,}, clients covered {cat[cat.useful].client.nunique():,}")
     print(cat.tier.value_counts().sort_index().to_string())
 
 

@@ -23,7 +23,8 @@ Inputs are the Parquet files from extract_email.py.
 
 Writes <out-dir>/messages.parquet (one row per unique message) and
 <out-dir>/thread_rows.parquet (which source rows belong to which thread) and
-<out-dir>/copies.parquet (every message copy with its position in its logged email).
+<out-dir>/copies.parquet (every message copy with its position in its logged email) and
+<out-dir>/thread_keys.parquet (thread_id -> stable content-based thread_key; see thread_key.py).
 
 Sent times are shown in the time zone of whoever's mail client wrote the
 header, which can differ between messages in one thread (PH vs AU vs US).
@@ -342,6 +343,9 @@ def main() -> None:
     uniq.to_parquet(args.out_dir / "messages.parquet", compression="zstd")
     thread_rows.to_parquet(args.out_dir / "thread_rows.parquet")
     copies.to_parquet(args.out_dir / "copies.parquet", compression="zstd")
+    # stable content-based thread keys (thread_key.py): survive a rebuild where thread_id does not
+    from thread_key import keys
+    keys(copies, meta.email_subject).to_parquet(args.out_dir / "thread_keys.parquet")
     print(
         f"{len(msgs):,} message copies -> {len(uniq):,} unique messages in {uniq.thread_id.nunique():,} threads "
         f"({time.time() - t0:.0f}s)"

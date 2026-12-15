@@ -14,7 +14,7 @@ Double-click `Label HubSpot data.cmd`. If you prefer the command line, run `pyth
 | Dataset | Workbook (OneDrive `Hubspot email analysis/`) | Score with |
 |---|---|---|
 | Client complaints | `Client complaints - validation sample.xlsx` | `complaints.py score --work <complaints_llm> --human <xlsx>` |
-| Staff mentions | `Staff mentions - validation sample.xlsx` | No script yet. Precision is the share of `y` among linked rows. |
+| Staff mentions | `Staff mentions - validation sample.xlsx` | `staff_mentions.py --work <pipeline> --score` |
 | Thread labels | `Thread labels - validation sample.xlsx` | `validate.py score` |
 | Unmatched client domains | `Hubspot gaps readout.xlsx`, sheet `unmatched_domains` | `clients.py` reads `confirm_shortcode`. Then re-run the pipeline steps. |
 | Competitor flags (and any other thread review) | `Thread review - <name>.xlsx` | Read the review columns |
