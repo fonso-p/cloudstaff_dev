@@ -1019,46 +1019,52 @@ def run_round(round_num: int, args) -> dict:
     mc_oof_r3: dict[str, np.ndarray] = {}
 
     for lab, mcol in MULTI.items():
+        tl = time.time()
         keep = (df[f"y_{lab}"].notna() & (~df[mcol] if mcol else True)).to_numpy()
         y_str = df[f"y_{lab}"].astype(str).to_numpy()
+        p_mc = {"learning_rate": 0.03, "num_leaves": 23, "colsample_bytree": 0.3,
+                "reg_alpha": 1.0, "reg_lambda": 6.0, "min_child_samples": 30}
+        if lab == "subtopic":
+            p_mc["max_bin"] = 127
         oof_s2, pc_s2, pt_s2, cls, c_ok, t_ok = fit_5fold_lgbm_multiclass(
-            X_r3, y_str, keep, tr, ca, te, fold_id,
-            params={"learning_rate": 0.03, "num_leaves": 23, "colsample_bytree": 0.3,
-                    "reg_alpha": 1.0, "reg_lambda": 6.0, "min_child_samples": 30},
+            X_r3, y_str, keep, tr, ca, te, fold_id, params=p_mc,
         )
-        # Blend Stage-2 LGBM + Stage-1 LGBM + Full-context Linear on cal (minimizing log-loss)
+        # Select blend weights (w_s2, w_s1, w_lin) strictly on TRAIN OOF (keeps CAL 100% untouched for cutoffs!)
         c2i = {c: i for i, c in enumerate(cls)}
+        tr_idx = np.where(tr & keep)[0]
         c_idx = np.where(ca & keep)[0][c_ok]
         t_idx = np.where(te & keep)[0][t_ok]
-        yc = np.array([c2i[v] for v in y_str[c_idx]], dtype=np.int32)
+        ytr = np.array([c2i[v] for v in y_str[tr_idx]], dtype=np.int32)
 
+        p2_tr, p1_tr, pl_tr = oof_s2[tr_idx], mc_oof_r2[lab][tr_idx], raw_lin[f"mc_{lab}"][tr_idx]
         pc_s1, pt_s1 = mc_oof_r2[lab][c_idx], mc_oof_r2[lab][t_idx]
         pc_lin, pt_lin = raw_lin[f"mc_{lab}"][c_idx], raw_lin[f"mc_{lab}"][t_idx]
 
-        # Temperature-calibrated grid search over (w_s2, w_s1, w_lin) strictly on cal
         best_ll = float("inf")
         best_w = (0.5, 0.25, 0.25)
-        for w2 in (0.0, 0.25, 0.4, 0.5, 0.65, 0.8, 1.0):
+        for w2 in (0.0, 0.2, 0.35, 0.5, 0.65, 0.8, 1.0):
             for w1 in (0.0, 0.15, 0.3, 0.5):
                 wl = round(1.0 - w2 - w1, 4)
                 if wl < -1e-6:
                     continue
                 wl = max(0.0, wl)
-                pc_b = w2 * pc_s2 + w1 * pc_s1 + wl * pc_lin
-                pc_b = np.clip(pc_b, 1e-6, 1.0)
-                pc_b /= pc_b.sum(axis=1, keepdims=True)
-                ll = float(log_loss(yc, pc_b, labels=list(range(len(cls)))))
+                pb = w2 * p2_tr + w1 * p1_tr + wl * pl_tr
+                pb = np.clip(pb, 1e-6, 1.0)
+                pb /= pb.sum(axis=1, keepdims=True)
+                ll = float(log_loss(ytr, pb, labels=list(range(len(cls)))))
                 if ll < best_ll:
                     best_ll = ll
                     best_w = (w2, w1, wl)
 
         w2, w1, wl = best_w
+        oof_full_blend = w2 * oof_s2 + w1 * mc_oof_r2[lab] + wl * raw_lin[f"mc_{lab}"]
+        oof_full_blend /= np.maximum(oof_full_blend.sum(axis=1, keepdims=True), 1e-8)
         pc_final = w2 * pc_s2 + w1 * pc_s1 + wl * pc_lin
         pt_final = w2 * pt_s2 + w1 * pt_s1 + wl * pt_lin
-        pc_final /= pc_final.sum(axis=1, keepdims=True)
-        pt_final /= pt_final.sum(axis=1, keepdims=True)
+        pc_final /= np.maximum(pc_final.sum(axis=1, keepdims=True), 1e-8)
+        pt_final /= np.maximum(pt_final.sum(axis=1, keepdims=True), 1e-8)
 
-        # Topic-conditioned subtopic boost: if subtopic belongs to a valid topic, multiply gently by P(topic)^gamma (gamma chosen on cal)
+        # Topic-conditioned subtopic boost: choose gamma strictly on TRAIN OOF
         if lab == "subtopic" and "topic" in mc_oof_r3:
             sub_to_topics: dict[str, list[str]] = {}
             for tname, sdict in SUBTOPICS.items():
@@ -1068,6 +1074,7 @@ def run_round(round_num: int, args) -> dict:
 
             t_cls = mc_cls_r2["topic"]
             t_c2i = {c: i for i, c in enumerate(t_cls)}
+            ptop_tr = mc_oof_r3["topic"][tr_idx]
             ptop_c = mc_oof_r3["topic"][c_idx]
             ptop_t = mc_oof_r3["topic"][t_idx]
 
@@ -1082,13 +1089,14 @@ def run_round(round_num: int, args) -> dict:
                     if t_ids:
                         prior[:, j] = np.clip(p_top[:, t_ids].sum(axis=1), 1e-4, 1.0) ** gamma
                 out = p_sub * prior
-                out /= out.sum(axis=1, keepdims=True)
+                out /= np.maximum(out.sum(axis=1, keepdims=True), 1e-8)
                 return out
 
-            best_g, best_gll = 0.0, float(log_loss(yc, pc_final, labels=list(range(len(cls)))))
+            p_sub_tr = oof_full_blend[tr_idx]
+            best_g, best_gll = 0.0, float(log_loss(ytr, p_sub_tr, labels=list(range(len(cls)))))
             for g in (0.0, 0.15, 0.3, 0.5, 0.75):
-                pg = _apply_topic_prior(pc_final, ptop_c, g)
-                ll = float(log_loss(yc, pg, labels=list(range(len(cls)))))
+                pg = _apply_topic_prior(p_sub_tr, ptop_tr, g)
+                ll = float(log_loss(ytr, pg, labels=list(range(len(cls)))))
                 if ll < best_gll:
                     best_gll = ll
                     best_g = g
@@ -1096,14 +1104,14 @@ def run_round(round_num: int, args) -> dict:
             pt_final = _apply_topic_prior(pt_final, ptop_t, best_g)
             blend_weights["subtopic_topic_gamma"] = best_g
 
-        oof_full_blend = w2 * oof_s2 + w1 * mc_oof_r2[lab] + wl * raw_lin[f"mc_{lab}"]
-        oof_full_blend /= oof_full_blend.sum(axis=1, keepdims=True)
         mc_oof_r3[lab] = oof_full_blend.astype(np.float32)
         mc_preds_r3[lab] = (pc_final.astype(np.float32), pt_final.astype(np.float32), cls, c_ok, t_ok)
         blend_weights[f"mc_{lab}"] = list(best_w)  # type: ignore[assignment]
+        print(f"  [R3] multiclass {lab:16s} w={best_w} ({time.time()-tl:.1f}s)")
 
-    # Binary signals: prevalence-adaptive Stage-2 LightGBM + calibrated L2 linear meta + cal-chosen blend
+    # Binary signals: prevalence-adaptive Stage-2 LightGBM + calibrated L2 linear meta + TRAIN-OOF-chosen blend
     sig_preds_r3: dict[str, np.ndarray] = {}
+    ts3 = time.time()
     for s in SIG_LIST:
         keep = (~df.mask_signals & (~df[SIGNAL_MASK[s]] if s in SIGNAL_MASK else True)).to_numpy()
         y = df[f"y_{s}"].astype(int).to_numpy()
@@ -1122,43 +1130,46 @@ def run_round(round_num: int, args) -> dict:
         p_lin = raw_lin[f"sig_{s}"]
         p_s1 = sig_oof_r2[s]
 
-        # Calibrate blend weights strictly on CAL maximizing ROC AUC (tie-break: higher clear@95 on cal!)
-        c = ca & keep
-        yc = y[c]
-        z_s2 = _safe_logit(oof_s2)
-        z_s1 = _safe_logit(p_s1)
-        z_lin = _safe_logit(p_lin)
-        z_meta = _safe_logit(p_meta)
+        # Standardize each model's logits on TRAIN so scales match, then pick blend strictly on TRAIN OOF AUC!
+        tk = tr & keep
+        yt = y[tk]
 
-        best_score = -1.0
-        best_w = (0.4, 0.2, 0.2, 0.2)
+        def _zstd(p: np.ndarray) -> np.ndarray:
+            z = _safe_logit(p)
+            mu = float(z[tk].mean())
+            sd = float(z[tk].std()) + 1e-6
+            return ((z - mu) / sd).astype(np.float32)
+
+        z_s2, z_s1, z_lin, z_meta = _zstd(oof_s2), _zstd(p_s1), _zstd(p_lin), _zstd(p_meta)
+
+        best_auc = -1.0
+        best_w = (0.35, 0.25, 0.25, 0.15)
         candidates = [
             (1.0, 0.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0, 0.0),
             (0.0, 0.0, 1.0, 0.0),
             (0.0, 0.0, 0.0, 1.0),
-            (0.5, 0.0, 0.5, 0.0),
-            (0.4, 0.2, 0.4, 0.0),
-            (0.35, 0.15, 0.35, 0.15),
-            (0.25, 0.15, 0.40, 0.20),
+            (0.50, 0.50, 0.00, 0.00),
+            (0.45, 0.25, 0.30, 0.00),
+            (0.35, 0.25, 0.25, 0.15),
+            (0.30, 0.20, 0.35, 0.15),
+            (0.25, 0.20, 0.40, 0.15),
             (0.50, 0.20, 0.15, 0.15),
-            (0.30, 0.20, 0.25, 0.25),
-            (0.20, 0.0, 0.50, 0.30),
-            (0.0, 0.30, 0.40, 0.30),
-            (0.60, 0.0, 0.25, 0.15),
+            (0.35, 0.15, 0.25, 0.25),
+            (0.20, 0.20, 0.30, 0.30),
+            (0.60, 0.20, 0.10, 0.10),
         ]
         for w2, w1, wl, wm in candidates:
-            sc_c = expit(w2 * z_s2[c] + w1 * z_s1[c] + wl * z_lin[c] + wm * z_meta[c])
-            auc_c = float(roc_auc_score(yc, sc_c))
-            thr95 = float(np.quantile(sc_c[yc == 1], 0.05))
-            clr95 = float((sc_c < thr95).mean())
-            score = auc_c + 0.02 * clr95
-            if score > best_score:
-                best_score = score
+            sc_tr = w2 * z_s2[tk] + w1 * z_s1[tk] + wl * z_lin[tk] + wm * z_meta[tk]
+            auc_tr = float(roc_auc_score(yt, sc_tr))
+            if auc_tr > best_auc:
+                best_auc = auc_tr
                 best_w = (w2, w1, wl, wm)
 
         w2, w1, wl, wm = best_w
         sig_preds_r3[s] = expit(w2 * z_s2 + w1 * z_s1 + wl * z_lin + wm * z_meta).astype(np.float32)
         blend_weights[f"sig_{s}"] = list(best_w)  # type: ignore[assignment]
+    print(f"  [R3] all {len(SIG_LIST)} binary signals done ({time.time()-ts3:.1f}s)")
 
     return evaluate_and_report(
         3, df, tr, ca, te, mc_preds_r3, sig_preds_r3, X_r3.shape[1], time.time() - t0, args.out_dir,
