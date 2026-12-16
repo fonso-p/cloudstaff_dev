@@ -155,6 +155,10 @@ def load_v3_labels(labels_path: Path, thread_keys_path: Path) -> pd.DataFrame:
     if ctx_path.exists():
         cc_th = pd.read_parquet(ctx_path, columns=["thread_id", "client_status_pit"]).set_index("thread_id")["client_status_pit"]
         df["client_status_pit"] = df["thread_id"].map(cc_th).combine_first(df["client_status_pit"])
+    # Normalize any legacy retrospective statuses to strictly causal taxonomy
+    _causal_map = {"prospect_at_time": "not_yet_staffed", "never_staffed": "not_yet_staffed",
+                   "boomerang_inactive": "former_client"}
+    df["client_status_pit"] = df["client_status_pit"].replace(_causal_map)
 
     df["churn_risk_v3"] = [
         churn_risk_v3(s, sent, sev, rr, cs)
@@ -819,8 +823,13 @@ def build_alerts_queue(
             triggers.append(("complaint", "severe_escalation", "critical"))
         for s in ALERT_SIGNALS_CRITICAL:
             if s in sigs:
-                # Respect b000-b049 competitor mask on v2 labels (pre-tightening prospect FPs)
-                if s == "competitor_or_insourcing" and pd.notna(r.batch_num) and r.batch_num < 50:
+                # Respect b000-b049 competitor mask on v2 labels (unless fulltext_relabel)
+                if (
+                    s == "competitor_or_insourcing"
+                    and pd.notna(r.batch_num)
+                    and r.batch_num < 50
+                    and r.label_source != "fulltext_relabel"
+                ):
                     continue
                 triggers.append((s, s, "critical"))
         for s in ALERT_SIGNALS_HIGH:
@@ -920,11 +929,16 @@ def build_alerts_queue(
         ])
 
     df = pd.DataFrame(rows)
-    # Attach point-in-time client context as of event_utc
-    ctx = cc.at(df["client"], df["event_utc"]).reset_index(drop=True)
+    # Attach strictly causal point-in-time client context as of event_utc
+    ctx = cc.at(df["client"], df["event_utc"], causal=True).reset_index(drop=True)
     df["client_status_pit"] = ctx["client_status_pit"].values
     df["active_headcount"] = ctx["active_headcount"].values
     df["created_utc"] = now_utc
+
+    # Filter prospect / non-existing client false alarms on competitor_or_insourcing and churn_threat
+    # (consistent with schema_v3.churn_risk_v3 and overdue_unanswered)
+    drop_non_client = df["signal"].isin(["competitor_or_insourcing", "churn_threat"]) & ~df["client_status_pit"].eq("existing_client")
+    df = df[~drop_non_client].copy()
 
     # Prioritize critical > high and signal_messages > thread_evidence before deduplicating on (thread_key, mkey, signal)
     prio_rank = {"critical": 0, "high": 1}

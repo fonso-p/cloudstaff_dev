@@ -168,17 +168,26 @@ const answered = (f, vals) => colsOf(f).every(c => vals[c]);
 const isDone = vals => S.spec.fields.every(f => !f.required || !isVisible(f, vals) || answered(f, vals));
 const visFields = row => S.spec.fields.filter(f => isVisible(f, row.values));
 const rowState = r => r.done ? "done" : r.skipped ? "skipped" : "todo";
-function optKeys(f) {
-  if (f._keys) return f._keys;
+const optsOf = (f, vals) => {
+  if (f.options_by) {
+    const parent = (vals || {})[f.options_by.col];
+    if (parent && f.options_by.map && f.options_by.map[parent]) return f.options_by.map[parent];
+  }
+  return f.options || [];
+};
+function optKeys(f, options) {
+  const list = options || f.options || [];
+  if (!f.options_by && f._keys) return f._keys;
   const pool = "123456789abcdefghijklmopqrsvwz".split("");   // no t: T shows the thread
-  const used = new Set(f.options.filter(o => o.key).map(o => o.key));
+  const used = new Set(list.filter(o => o.key).map(o => o.key));
   let i = 0;
-  f._keys = f.options.map(o => {
+  const keys = list.map(o => {
     if (o.key) return o.key;
     while (used.has(pool[i])) i++;
     used.add(pool[i]); return pool[i++];
   });
-  return f._keys;
+  if (!f.options_by) f._keys = keys;
+  return keys;
 }
 function fill(tpl, row) { return esc(tpl).replace(/\{([^}]+)\}/g, (_, c) => esc(row.data[c] ?? "")); }
 function promptOf(f, row) {
@@ -404,12 +413,13 @@ function fieldHtml(f, fi, row, active) {
   const cls = `field${active ? " active" : ""}`;
   const help = f.help ? `<div class="help">${esc(f.help)}</div>` : "";
   if (f.type === "choice") {
-    const keys = optKeys(f), hasHelp = f.options.some(o => o.help), grid = f.options.length > 6;
+    const fopts = optsOf(f, v);
+    const keys = optKeys(f, fopts), hasHelp = fopts.some(o => o.help), grid = fopts.length > 6;
     const layout = grid ? "opts-grid" : hasHelp ? "opts-list" : "opts-row";
-    const sel = f.options.find(o => o.value === v[f.col]);
+    const sel = fopts.find(o => o.value === v[f.col]);
     const selHelp = grid && hasHelp ? `<div class="sel-help">${sel && sel.help ? `<b>${esc(sel.label || human(sel.value))}</b>: ${esc(sel.help)}` : "Hover an answer to see what it means."}</div>` : "";
     return `<div class="${cls}" data-fi="${fi}"><div class="q">${promptOf(f, row)}</div>${help}
-      <div class="${layout}">${f.options.map((o, i) =>
+      <div class="${layout}">${fopts.map((o, i) =>
         `<button class="opt${v[f.col] === o.value ? " sel" : ""}" data-fi="${fi}" data-val="${esc(o.value)}" title="${esc(o.help || "")}"><kbd>${esc(keys[i])}</kbd>
           <span><span class="ol">${esc(o.label || human(o.value))}</span>${o.help && !grid ? `<span class="oh">${esc(o.help)}</span>` : ""}</span></button>`).join("")}</div>${selHelp}</div>`;
   }
@@ -541,7 +551,14 @@ function markActive() {
 /* ---------------------------------------------------------------- answering */
 function afterAnswer(f) {
   const row = S.rows[S.idx];
-  for (const g of S.spec.fields) if (!isVisible(g, row.values)) colsOf(g).forEach(c => delete row.values[c]);
+  for (const g of S.spec.fields) {
+    if (!isVisible(g, row.values)) {
+      colsOf(g).forEach(c => delete row.values[c]);
+    } else if (g.options_by && row.values[g.col]) {
+      const allowed = optsOf(g, row.values).map(o => o.value);
+      if (!allowed.includes(row.values[g.col])) delete row.values[g.col];
+    }
+  }
   const wasDone = row.done;
   row.done = isDone(row.values);
   const fields = visFields(row);
@@ -668,8 +685,9 @@ document.addEventListener("keydown", e => {
   if (k === "t" || k === "T") { e.preventDefault(); return toggleThread(); }
   if (k === "Backspace" && f) { e.preventDefault(); return clearField(f); }
   if (f && f.type === "choice") {
-    const i = optKeys(f).indexOf(k.toLowerCase());
-    if (i >= 0) { e.preventDefault(); return pick(f, f.options[i].value); }
+    const fopts = optsOf(f, row.values);
+    const i = optKeys(f, fopts).indexOf(k.toLowerCase());
+    if (i >= 0) { e.preventDefault(); return pick(f, fopts[i].value); }
   }
   if (f && f.type === "flags") {
     if (k === "0") { e.preventDefault(); return finishFlags(f, true); }

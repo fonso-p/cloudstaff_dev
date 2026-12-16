@@ -168,8 +168,9 @@ def thread_validation() -> dict:
     from schema_v3 import (COMPLAINT_SEVERITY, COMPLAINT_TARGETS, NATURE, PRAISE_TARGETS, REDUCE_REASONS, SENTIMENT,
                            SIGNALS, SUBTOPICS, TOPICS)
     from validate import CHECK_SIGNALS
-    subs = [{"value": s, "help": f"{t}: {h}"} for t, ss in SUBTOPICS.items() for s, h in ss.items()]
+    subs = [{"value": s, "help": f"{t}: {h}"} for t, ss in SUBTOPICS.items() for s, h in ss.items() if s != "other"]
     subs = list({o["value"]: o for o in subs}.values()) + [{"value": "other", "help": "none of the topic's subtopics"}]
+    subs_by_topic = {t: opts(ss, ss) for t, ss in SUBTOPICS.items()}
     return {
         "id": "threads", "title": "Thread labels",
         "description": "Label whole email threads with schema v3 (topic, subtopic, nature, sentiment, signals and their "
@@ -178,13 +179,14 @@ def thread_validation() -> dict:
         "file": HUB / "Thread labels - validation sample.xlsx", "sheet": "validate", "key": ["th"],
         "make": 'python data_engineering/hubspot/models/build_training_table.py  then  '
                 'python data_engineering/hubspot/validate.py sample',
-        "score": "python data_engineering/hubspot/validate.py score",
+        "score": "python data_engineering/hubspot/validate.py score --split test",
         "show": [{"kind": "meta", "cols": [["client", "Client"], ["th", "Thread"]]},
                  {"kind": "thread", "col": "thread"}],
         "thread_col": "th",
         "fields": [
             {"type": "choice", "col": "topic", "label": "Main topic", "required": True, "options": opts(TOPICS, TOPICS)},
-            {"type": "choice", "col": "subtopic", "label": "Subtopic (of the main topic)", "required": True, "options": subs},
+            {"type": "choice", "col": "subtopic", "label": "Subtopic (of the main topic)", "required": True,
+             "options": subs, "options_by": {"col": "topic", "map": subs_by_topic}},
             {"type": "choice", "col": "topic_2", "label": "Second, different topic (optional)", "options": opts(TOPICS, TOPICS)},
             {"type": "choice", "col": "nature", "label": "Who is talking?", "required": True, "options": opts(NATURE, NATURE)},
             {"type": "choice", "col": "client_sentiment", "label": "Client's tone overall", "required": True,

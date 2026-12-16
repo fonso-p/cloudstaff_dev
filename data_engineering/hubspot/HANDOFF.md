@@ -1,6 +1,6 @@
 # Handoff: HubSpot Email Analysis (Start Here)
 
-*Updated 2026-12-15. Lean codebase & environment reference for any new session.*
+*Updated 2026-12-16. Lean codebase & environment reference for any new session.*
 
 - **Active roadmap, Schema v3 rules, and checklist:** read **[`PLAN.md`](PLAN.md)** first.
 - **Data dictionary (`labels.parquet`):** [`LABEL_CATALOG.md`](LABEL_CATALOG.md).
@@ -10,14 +10,19 @@
 
 ---
 
-## Current State Snapshot (2026-12-15)
+## Current State Snapshot (2026-12-16)
 
-- **2026 LLM run complete:** All 443 batches (19,907 threads, 0 invalid), `cp` full-text backfill complete (with 26 of 85 `cp_praise` additions overridden after spot-check), `group1` full-text relabels at 505/1,548 (`g001–g070`). Frozen as `work/datasets/labels_v1.parquet`.
+- **2026 LLM run complete:** All 443 batches (19,907 threads, 0 invalid), `cp` full-text backfill complete (with 26 of 85 `cp_praise` additions overridden after spot-check), `group1` full-text relabels logged through `g090` (90/211 batches; `labels_v1.parquet` frozen at `g001–g070`, 505/1,548).
+- **P0 Audit Fixes Done (2026-12-16):**
+  - **Strictly causal `client_context.py`:** Default `causal=True` removes future engagement lookahead (`prospect_at_time` / `boomerang_inactive` / `days_to_first_start`; `--retrospective` opt-in for offline cohorts). Rebuilt causal `client_context.parquet`, `train_v1.parquet` (0 `FIRST_STAFF_START_IN_DAYS` headers, 0 lookahead columns), `work/features/*` (also filtering `competitor_or_insourcing` / `churn_threat` alerts to `existing_client`), and `Thread labels - validation sample.xlsx` (`test`-split threads ordered first).
+  - **Exact-UTC `pos == 0` fix (`threads.py` + `signals.py`):** Preserves `sent_is_utc=True` from `raw_emails.parquet` through `utc_by_mkey()` for 2021–2025 CSV/API backfill.
+  - **Validation & Labeler hardening (`validate.py`, `labeler/datasets.py`, `labeler/app.html`):** Added `--split test`, `--preds <parquet|jsonl>`, `mask_competitor_or_insourcing` enforcement, topic-filtered `subtopic` options (`options_by`), and removed duplicate `"other"`.
+  - **Joint routing & conformal audit (`models/audit_routing.py`):** Quantified true joint Tier 1 clearance on R2 `test` (`any_client_friction ∪ reduce_staff` clears **50.7%** @ 95.7% friction / 97.8% reduce recall; naive union of all 14 per-signal screens clears only **8.7–14.5%** — motivating either a direct `any_signal` head or scoped Policy B routing).
 - **Plan progress (see `PLAN.md` §4 for details):**
-  - **Done (code & 2026 outputs):** Step 1 (human complaint scoring, provenance, `labels_v1`, `cp` overlay, `topic_2 != topic`, and v3 validation workbook `Thread labels - validation sample.xlsx` with 366 threads), Step 2 (`thread_key.py`, `catalog.py` `short_two_way`, `signals.py` DST-aware UTC + `pasted.py` rebuild, `client_context.py`), Step 3 (`schema_v3.py`, `models/build_training_table.py` → `work/datasets/train_v1.parquet` with 19,907 rows), Step 4 (`models/offload_baseline.py` leak-free CPU run: `topic` 78.7%, `any_client_friction` AUC 0.925, clears 48.8% @ 94.7% recall), Step 5 Option 4a (`models/train_tier1.py` 3-round full-context LightGBM on CPU: R3 `topic` **84.4%**, `subtopic` **72.6%** [R2 73.2%], `nature` **86.5%**, `client_sentiment` **69.5%**, mean signal AUC **0.9438**, `any_client_friction` AUC **0.942** / temporal holdout **0.9509**, clears **54.9%** @ 95.4% recall), Step 6 (`ingest_schema.py` + multi-file `extract_email.py` + `threads.py --raw` → `work/pipeline/raw_emails.parquet`; `build_features.py` → `work/features/{client_month_features,staff_month_features,alerts_queue}.parquet`).
-  - **On hold (GPU):** Step 5 Option 4b (ModernBERT-8k fine-tuning) & WS 4.3 (`local_llm.py` vLLM Tier 2) until GPU specs/run approval.
-  - **Next work:** Hand-label `Thread labels - validation sample.xlsx` in `labeler/` (then `validate.py score`); move to GPU Tier 1 (ModernBERT-8k) / Tier 2 (vLLM) when ready; optionally commit 2026-12-15 code changes.
-- **Git:** All 2026-12-15 changes are **uncommitted** on branch `ub-reason-llm-spotchecks` (last commit `2f1fe90`). Commit only when the user asks, and **never commit data outputs**.
+  - **Done (code & 2026 outputs):** Steps 1–4, 5 (Option 4a CPU + `audit_routing.py`), and 6 complete on 2026 data; P0 audit fixes (strictly causal CRM, exact-UTC `pos==0`, labeler/validate hardening) applied and verified.
+  - **On hold (GPU):** Step 5.1 (`models/local_llm.py` vLLM Tier 2 + clean v3 teacher relabel) & Step 5.2 (Tier 1 v3 retrain / optional ModernBERT-8k) until WS 1.2 human validation labels and GPU specs are ready.
+  - **Next work:** Step 5.0 (hand-label `Thread labels - validation sample.xlsx` in `labeler/` — `test`-split rows are first, then `validate.py score --split test` — and re-verify CPU Model 2 on causal `train_v1.parquet` with split-conformal/Wilson cutoffs) → Step 5.1/5.2 (GPU) → Step 7 (Uber MES production readiness: `predict_tier1.py`, `mes_check.py`, shadow runner). Downstream predictive churn modeling is currently out of scope.
+- **Git:** Active branch `ub-reason-llm-spotchecks` (latest commit `e214146`, with 2026-12-16 P0 fixes uncommitted). Commit only when the user asks, and **never commit data outputs**.
 
 ---
 
@@ -41,13 +46,13 @@
 | `signals.py` + `clients.py` + `pasted.py` | Client domain matching (with `unmatched_domains` overrides), `cs_staff` tagging, pasted-Cloudstaff removal, DST-aware `message_utc()`, reply pairs (`responses.parquet`), apologies, complaint keyword net. |
 | `msg_order.py` | Topological reply-link message ordering (with UTC tie-breaking). |
 | `timeline.py` / `catalog.py` / `followup.py` | Client activity timelines; subject-rule topics + `worthwhile` (17,710) + `short_two_way` (2,070); outside-thread follow-up notes (`unanswered.parquet`, 2,197). |
-| `client_context.py` | Point-in-time `active_headcount`, `client_status_pit` (incl. `boomerang_inactive`), tenure, 90d/180d seat deltas, and ±30d staff pools from cumulative `SC Engagement List`. |
+| `client_context.py` | Strictly causal point-in-time `active_headcount`, `client_status_pit` (`existing_client`/`former_client`/`not_yet_staffed`/`unmatched`; `--retrospective` for offline cohorts), tenure, 90d/180d seat deltas, and ±30d staff pools from cumulative `SC Engagement List`. |
 | `staff_mentions.py` | Deterministic email/thread → placed staff linking (`work/pipeline/staff_mentions/`); `--score` scores validation workbook. |
 | `complaints.py` / `complaint_emails.py` | Legacy single-email complaint net + LLM pass (`work/complaints_llm/`); `score --human --run --write` scores against manual labels. |
 | `scrub.py` | PII scrubber (used on waves 1–12). **Audit warning:** leaks customer names/addresses/surnames on 72/100 threads; do not rely on it for external APIs. |
 | `thread_sample.py` / `full_run.py` / `fulltext.py` / `evidence_check.py` | 2026 LLM run staging, wave management, `cp`/`group1` full-text backfills, quote verification, `merge`, and `freeze`. |
 | `schema_v3.py` / `models/build_training_table.py` | Locked Schema v3 Pydantic/vLLM definitions, `BRIEF_V3`, v2→v3 mapper, and `train_v1.parquet` builder. |
-| `models/offload_baseline.py` / `models/train_tier1.py` | Model 1 (leak-free TF-IDF + Logistic baseline) and Model 2 (frozen `bge-small` embeddings + tabular `f_*` → LightGBM). |
+| `models/offload_baseline.py` / `models/train_tier1.py` / `models/audit_routing.py` | Model 1 (TF-IDF + Logistic baseline), Model 2 (full-context speaker-aware OOF stacking + LightGBM), and joint routing / split-conformal calibration audit. |
 | `build_features.py` | Builds Multi-BU feature store (`client_month_features.parquet`, `staff_month_features.parquet`) and deduplicated `alerts_queue.parquet` in `work/features/`. |
 | `validate.py` | v3 stratified human thread validation workbook + weighted scorer. |
 | `gaps.py` / `export.py` / `explorer/prep_explorer.py` | Gaps & unmatched-domains workbook, Excel summary export, and offline Client Thread Explorer HTML. |

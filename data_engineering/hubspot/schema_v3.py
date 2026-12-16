@@ -403,13 +403,13 @@ def churn_risk_v3(signals, sentiment: str | None = None, complaint_severity: str
 
 def crm_header(status: str | None, seats=None, tenure_months=None, seats_change_90d=None,
                days_to_first_start=None) -> str:
-    """The record-based context line put at the top of every thread (client_context.py), so the model never
-    guesses whether the company was a client."""
+    """The strictly causal record-based context line put at the top of every thread (client_context.py),
+    so the model never guesses whether the company was a client without peeking at future starts."""
     def f(x, fmt="{:.0f}"):
         return "unknown" if x is None or x != x else fmt.format(x)
     parts = [f"CLIENT_STATUS={status or 'unknown'}", f"ACTIVE_SEATS={f(seats)}", f"TENURE_MONTHS={f(tenure_months)}",
              f"SEATS_CHANGE_90D={f(seats_change_90d, '{:+.0f}')}"]
-    if status == "prospect_at_time":
+    if status == "prospect_at_time" and days_to_first_start is not None and days_to_first_start == days_to_first_start:
         parts.append(f"FIRST_STAFF_START_IN_DAYS={f(days_to_first_start)}")
     return "[" + " | ".join(parts) + "]"
 
@@ -527,9 +527,10 @@ def brief_v3(mode: str = "full") -> str:
 Cloudstaff places offshore staff (mostly in the Philippines) with client businesses. Each thread starts with a
 record line from Cloudstaff's own systems, for example
   [CLIENT_STATUS=existing_client | ACTIVE_SEATS=8 | TENURE_MONTHS=25 | SEATS_CHANGE_90D=+1]
-CLIENT_STATUS is one of existing_client, prospect_at_time (not a client yet; FIRST_STAFF_START_IN_DAYS says
-when its first staff start), former_client, boomerang_inactive (between two spells as a client), never_staffed,
-unmatched. Trust it over the emails on whether the company was a client. Then every message follows in the
+CLIENT_STATUS is one of existing_client (has active staff as of this thread), former_client (had staff earlier,
+none active now), not_yet_staffed (no staff active yet as of this thread: may be a prospect, newly signed before
+first start date, or never staffed), or unmatched. Trust it over the emails on whether the company had active
+staff at the time. Then every message follows in the
 order sent (worked out from who replied to whom, then from the times; times are UTC, "(approx.)" = time zone
 guessed). Each message has a number n and a sender: Cloudstaff, Cloudstaff staff (a placed offshore staff
 member, often writing from an address the client gave them; "Cloudstaff staff?" = probably one), client, or

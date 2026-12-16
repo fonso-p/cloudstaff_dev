@@ -7,30 +7,30 @@
 
 ## 1. Strategic Context & Target Architecture
 
-### Decisions Locked (2026-12-15)
+### Decisions Locked (2026-12-15, refined 2026-12-16)
 - **Data sources:** 2021–2025 will come from HubSpot; early 2026 is HubSpot, though the source may change later. Ingestion must decouple from HubSpot `.xlsx` quirks via a canonical `raw_emails.parquet` schema and stable `thread_key`.
 - **Compute & LLM governance:** Claude Teams (in-session agents) is approved; external API approval is undecided. **An in-house GPU setup is ready and available**, with no strict mandate that models must stay in-house.
-- **Downstream consumers:** Short-term: **predictive client churn modeling** and **daily operational alerts**. Medium-term: a **reusable multi-BU feature store** (Recruitment, Billing, HR, IT, Account Management).
+- **Downstream consumers & scope boundary:** Short-term: **daily operational alerts (`alerts_queue.parquet`)** and a **reusable multi-BU feature store** (`client_month_features.parquet`, `staff_month_features.parquet` for Recruitment, Billing, HR, IT, Account Management). Downstream **predictive churn modeling** is currently out of scope / owned separately—our contract ends cleanly at delivering leak-free, MES-governed labels, alerts, and feature store tables.
 - **Outcomes:** `outcome` is **dropped from the LLM** (noisy, mutable, 94% of pre-`b369` errors were timestamp ordering) and deduced from internal operational systems instead (reply timestamps, JR/ticket status, invoice payment, disengagement records, HubSpot activities).
-- **Historical context:** `SC Engagement List2026-11-15 09_48_04.xlsx` is **cumulative back to 2014** (31,331 engagements; 2,000–3,800 disengagements/year)—no older engagement files are needed for point-in-time `client_status`, headcount, tenure, or staff pools.
-- **Training hold:** User asked to **hold off on running ML training / GPU model runs for now** (Steps 4 run & Step 5 on hold; focus on data structures, validation setup, feature store, and ingestion hardening first).
+- **Strictly causal historical context (`causal=True`):** `SC Engagement List2026-11-15 09_48_04.xlsx` is **cumulative back to 2014** (31,331 engagements; 2,000–3,800 disengagements/year). All ML training, inference, and feature-store tables use strictly causal `client_status_pit` (`existing_client`, `former_client`, `not_yet_staffed`, `unmatched`; no retrospective `prospect_at_time`, `boomerang_inactive`, or `days_to_first_start`) so training–serving skew is zero.
+- **Calibration standard:** All binary signal screens use **split-conformal finite-sample thresholds** (fixing small-`n` rare-signal under-coverage) and all multi-class selective-prediction cutoffs use **Wilson lower bounds** (implemented in `models/audit_routing.py`).
+- **GPU hold:** CPU models (Model 1 baseline + 3-round full-context Model 2 LightGBM) are complete. **GPU runs (local vLLM Tier 2 & optional ModernBERT-8k) remain on hold** pending WS 1.2 human validation labels and GPU specs.
 
-### Two-Tier GPU-First Hybrid Architecture
-One pipeline handles both the **2021–2025 historical backfill (~80k–100k threads)** and **ongoing production**:
+### Two-Tier Hybrid Architecture & Split Routing Policy
+One pipeline handles both the **2021–2025 historical backfill (~80k–100k threads)** and **ongoing production**, with routing split explicitly to avoid the all-signal union collapse (`models/audit_routing.py` proved routing on the union of all 14 signals at 95% recall clears only **8.7%** of threads):
 
-1. **Tier 1 — Fast Local Classifier (ModernBERT 8k-context + Tabular LightGBM on GPU):**
-   - Runs on every thread, ingesting full reply-ordered text + prepended CRM header + tabular/structural features.
-   - Owns `topic`, `topic_2`, pruned `subtopic`, `nature`, `client_sentiment`, plus calibrated probabilities for all signals and a composite `any_client_friction` screen.
-   - Clears the **~60–75% routine threads** directly without invoking an LLM (possible because `outcome` is dropped and `summary`/`evidence` are only generated when a signal fires).
+1. **Tier 1 — Fast Local Classifier (Full-Context Stacking + LightGBM on CPU, optionally upgraded to ModernBERT-8k + LightGBM on GPU):**
+   - Runs on every thread, ingesting 100% untruncated speaker-attributed text + strictly causal CRM header + tabular/structural features.
+   - **Tier-1-Owned targets (ML-only unless thread is already routed by Policy B):** `topic`, `topic_2`, pruned `subtopic`, `nature`, `client_sentiment`, plus high-AUC operational/growth signals (`payment_problem` 0.995, `replacement_staff` 0.975, `urgent_request` 0.956, `add_staff` 0.945, `praise` 0.896) for BI/feature-store counts. Do **not** route to Tier 2 on low-confidence `client_sentiment`.
+   - **Tier-2-Gated screen (`Policy B`: `any_client_friction ∪ reduce_staff` + `churn_threat`):** Uses 3-band triage (`Band 1` auto-clear negative via split-conformal ~95% recall floor → clears **~51%** cleanly; `Band 2` uncertain gray zone **~27–49%** → Tier 2 LLM; `Band 3` high-precision auto-positive → ML-handled for BI counts, or sent to Tier 2 when verbatim quotes/severity/summary are needed).
 2. **Tier 2 — Local GPU LLM (vLLM + constrained JSON via `schema_v3.py`, swappable to Enterprise API later):**
-   - Runs **only** on the **~25–40% threads** where any recall-calibrated signal screen fires or Tier 1 confidence is low.
+   - Runs **only** on `Policy B`-routed threads (~27–49% depending on whether Band 3 requires quotes).
    - Confirms signals and extracts `signal_emails`, `complaint_target`, `complaint_severity`, `churn_threat`, `praise_target`, `reduce_reason`, and `summary`, with automatic verbatim quote verification.
-   - Benchmark zero-shot/few-shot (14B–32B open-weights model sized to VRAM) against the human validation set **before** deciding whether LoRA fine-tuning is needed.
-3. **Claude Teams:** Shifts from bulk labeling to a **5% QA auditor** and hard-edge-case reviewer.
+   - Benchmarked zero-shot/few-shot (14B–32B open-weights model sized to VRAM) against the WS 1.2 human validation set first, then used to generate clean **Schema v3 teacher labels (`train_v2.parquet`)** before retraining Tier 1.
+3. **Claude Teams:** Shifts from bulk labeling to a **weekly 5% Band 1/3 QA auditor** and hard-edge-case reviewer.
 4. **Downstream Outputs:**
    - **Daily Operational Alerts (`alerts_queue.parquet`)**: deduplicated on `(thread_key, mkey, signal)`.
-   - **Multi-BU Feature Store (`client_month_features.parquet`, `staff_month_features.parquet`)**: message-timestamped signals (zero temporal leakage), silence/volume-drop ratios, reply-time percentiles, champion turnover, `staff_mentions`.
-   - **Predictive Churn Model**: LightGBM / survival model trained on 2021–2026 `client_month_features` + billing/NPS predicting 30/60/90-day disengagements from `SC Engagement List`, retiring the temporary rule-based `churn_risk()`.
+   - **Multi-BU Feature Store (`client_month_features.parquet`, `staff_month_features.parquet`)**: message-timestamped signals (zero temporal leakage), causal silence/volume-drop ratios, reply-time percentiles, champion turnover, `staff_mentions`—ready for BI and any external downstream churn model.
 
 ---
 
@@ -113,7 +113,13 @@ One pipeline handles both the **2021–2025 historical backfill (~80k–100k thr
 
 ## 4. Active Workstreams & Progress Checklist
 
-*(Uncommitted on branch `ub-reason-llm-spotchecks`; commit only when the user asks.)*
+*(Branch `ub-reason-llm-spotchecks`, head `e214146` + 2026-12-16 P0 audit fixes; commit only when the user asks.)*
+
+### P0 Audit Hardening (2026-12-16) `[DONE]`
+- [x] **Strictly causal `client_context.py` + `schema_v3.py` + `models/build_training_table.py`:** Default `causal=True` uses strictly `start <= as_of` (`existing_client`, `former_client`, `not_yet_staffed`, `unmatched`), eliminating 1,794 lookahead rows and 1,467 `FIRST_STAFF_START_IN_DAYS` headers from `train_v1.parquet` (`--retrospective` retained for offline cohort analysis). Rebuilt causal `client_context.parquet`, `train_v1.parquet`, `work/features/*` (with `competitor_or_insourcing`/`churn_threat` alerts restricted to `existing_client`), and `Thread labels - validation sample.xlsx`.
+- [x] **Exact-UTC `pos == 0` fix (`threads.py` + `signals.py`):** Propagates `sent_is_utc=True` from `raw_emails.parquet` through `copies.parquet` and `signals.py:utc_by_mkey()` so exact CSV/API `hs_timestamp` values on unquoted newest messages are preserved and used as UTC references for 2021–2025 backfill.
+- [x] **Validation & Labeler hardening (`validate.py`, `labeler/datasets.py`, `labeler/app.html`):** Orders `test`-split threads first in the blind workbook, enforces `mask_competitor_or_insourcing` in `score()`, adds `--split test` and `--preds <parquet|jsonl>` scoring for Tier 1 / Tier 2 models, removes duplicate `"other"` in `labeler/datasets.py`, and filters `subtopic` options dynamically by chosen `topic` (`options_by`).
+- [x] **Joint Tier 1 routing & conformal audit (`models/audit_routing.py`):** Measured true joint routing on cached R2 `test` (2,384 unmasked threads): Policy B (`any_client_friction ∪ reduce_staff`, conformal) clears **50.7%** @ 95.7% friction / 97.8% reduce recall; taking the union of all 14 per-signal screens clears only **8.7%** (conformal) / **14.5%** (naive). Conformal thresholds also fixed rare-signal recall under-coverage (`staff_concern` 50.0% → 100%, `escalation_to_management` 84.8% → 90.9%, `reduce_staff` 90.0% → 93.3%). For GPU Tier 1, either add a direct `any_signal` composite head or scope Tier 2 to Policy B (or 100% if vLLM throughput allows).
 
 ### Step 1 — Validation Scoring, Provenance & `labels_v1` Freeze `[DONE]`
 - [x] **WS 1.1:** Scored 217 manual complaint messages (`complaints.py score --run --write` → `work/validation/complaints_scored.parquet`) and added `staff_mentions.py --score`.
@@ -145,8 +151,26 @@ One pipeline handles both the **2021–2025 historical backfill (~80k–100k thr
     - Mean Signal AUC (15 targets): Model 1 `0.927` → R0 `0.783` → R1 `0.9034` → R2 `0.9416` → **R3 `0.9438`**
     - `any_client_friction`: Model 1 `0.925` (clears 48.8% @ 94.7% rec) → R0 `0.888` → R1 `0.923` → R2 `0.941` → **R3 `0.942`** (temporal holdout **`0.9509`**; clears **54.9%** @ **95.4%** actual recall, **34.0%** @ **98.8%** recall).
   - **Key takeaway:** Full-context speaker-aware stacking + LightGBM now **strongly outperforms Model 1 (TF-IDF) on CPU** (+5.7pp topic, +6.3–6.9pp subtopic, +2.9pp sentiment, +0.017 mean signal AUC, +6.1pp friction clear rate), setting a very high bar for GPU ModernBERT (4b).
-- [ ] **WS 4.2 Option 4b (`models/train_tier1.py` — GPU, on hold):** Fine-tuned **ModernBERT-base/large** (8,192-token context) multi-task heads (softmax for `topic`/`subtopic`/`sentiment`/`nature`, masked BCE for signals) + LightGBM meta-layer combining logits with tabular CRM/email features; calibrate probabilities on `cal`.
-- [ ] **WS 4.3 (`models/local_llm.py` — GPU, on hold):** OpenAI-compatible async batch client targeting local **vLLM** with `schema_v3.py` constrained JSON decoding + automatic `evidence_check` retry. Benchmark zero-shot/few-shot open-weights model (14B–32B sized to VRAM) with `BRIEF_V3` against the WS 1.2 human validation set before deciding on LoRA fine-tuning. Also benchmark against the 505 completed Sonnet `group1` threads and optionally run the remaining 1,043 `group1` + 2,070 `short_two_way` threads on GPU.
+  - **3-Band ML/LLM Triage Routing Strategy (recorded 2026-12-16; thresholds on `cal`, evaluated on `test`):**
+    - **Band 1 — Confident Negative (ML Auto-Clear):** `score < t_low` (set on `cal` for ~95% recall) → ML labels **No Signal** and skips the LLM.
+    - **Band 2 — Gray Zone (Route to Tier 2 LLM):** `t_low <= score < t_high` (uncertain middle, ~10–30% positive rate) → **send to Tier 2 LLM**.
+    - **Band 3 — Confident Positive (ML Auto-Positive):** `score >= t_high` (set on `cal` for ≥85% or ≥90% precision) → ML can **auto-label Positive** directly for feature-store/BI counts *(still send Band 3 to Tier 2 if verbatim `signal_emails` quotes, `complaint_severity`, `reduce_reason`, or `summary` are required)*.
+    - **Empirical `test` bands (full-context Model 2):**
+      - `any_client_friction` (23.6% prev): **Band 1 = 53.4%** (95.7% overall recall) | **Band 3 (@85% cal) = 19.3%** @ **83.9% prec** (`15.9%` @ **88.4% prec** at 90% cal) | **Band 2 → LLM = 27.3%** → **72.7% ML-handled at 94.3% accuracy**.
+      - `payment_problem` (5.9% prev): **Band 1 = 91.9%** (96.5% rec) | **Band 3 = 5.7%** @ **87.5% prec** (`4.9%` @ **92.2%**) | **Band 2 → LLM = 2.3%** → **97.7% ML-handled at 99.1% accuracy**.
+      - **3-band capable signals** (reach ~84–95% test precision in Band 3): `any_client_friction`, `payment_problem`, `reduce_staff` (1.2% @ 89.3%; 0.8% @ 94.4%), `staff_attendance_issue` (1.1% @ 92.6%; 0.8% @ 95.0%), `urgent_request` (1.3% @ 90.0%), `add_staff` (1.3% @ 84.4%), `replacement_staff` (0.4% @ 88.9%), plus `complaint` (4.5% @ 82.4% at 90% cal) & `staff_performance_issue` (2.0% @ 87.5% at 90% cal).
+      - **2-band signals** (low base rate → 0% hits ≥85% precision; ML clears 56–88% negatives in Band 1, LLM confirms all remaining 12–44%): `competitor_or_insourcing`, `staff_concern`, `escalation_to_management`, `notice_period_dispute`, `praise`, `price_or_cost_pushback`.
+- [x] **WS 4.2a (`models/audit_routing.py` + Causal CRM Fix):** Verified joint routing policies (`Policy B`: `any_client_friction ∪ reduce_staff` clears **50.7%**; `Policy C` all-14 union clears only **8.7%**), implemented split-conformal & Wilson lower-bound calibration, and switched `client_context.py`, `schema_v3.py`, `build_features.py`, and `models/build_training_table.py` to strictly `causal=True` (`existing_client`, `former_client`, `not_yet_staffed`, `unmatched`).
+- [ ] **Step 5.0 (Pre-GPU Blocker — Human Validation & Causal Re-Verify):**
+  - Hand-label `Thread labels - validation sample.xlsx` in `labeler/` (366 threads, or an initial 150-thread sprint covering `rare` + `exit_proxy` + `hard` pools) and score via `validate.py score` to establish true Schema v3 human ground truth.
+  - Re-run `models/train_tier1.py` once on the strictly causal `train_v1.parquet` using split-conformal & Wilson cutoffs as defaults so CPU Model 2's benchmark has zero CRM lookahead.
+- [ ] **Step 5.1 — Tier 2 Local vLLM & Clean v3 Teacher Relabel (`models/local_llm.py` — GPU, on hold):**
+  - Build OpenAI-compatible async batch client targeting local **vLLM** with `schema_v3.py` constrained JSON decoding + automatic `evidence_check` retry.
+  - Benchmark zero-shot/few-shot open-weights model (14B–32B sized to VRAM) with `BRIEF_V3` AND CPU Model 2 against the **WS 1.2 human validation set** (plus the 505 completed Sonnet `group1` threads).
+  - Run validated Tier 2 vLLM on GPU over the flagged ~8k threads (plus remaining 1,043 `group1` + 2,070 `short_two_way`) to produce clean **Schema v3 teacher labels (`train_v2.parquet`)** covering `churn_threat`, `complaint_severity`, `complaint_target`, and the 7 new v3 subtopics.
+- [ ] **Step 5.2 — Tier 1 v3 Retrain / Optional ModernBERT-8k (`models/train_tier1.py` — GPU, on hold):**
+  - Retrain Tier 1 on true v3 `train_v2.parquet` (distilling clean v3 labels instead of noisy v2 labels).
+  - Only invest in fine-tuning **ModernBERT-base/large (8,192-token context)** if CPU full-context LightGBM falls meaningfully short on the WS 1.2 human benchmark.
 
 ### Step 6 — Source-Agnostic Ingestion & Multi-BU Feature Store `[DONE]`
 - [x] **WS 2.1 (`ingest_schema.py` + `extract_email.py` + `threads.py --raw`):** Implemented canonical `RAW_EMAILS_SCHEMA` (`raw_emails.parquet`), multi-file `--src` + `--raw-out` in `extract_email.py` (with header-based column detection and fractional-day exact-time detection), CSV/TSV/JSONL/HubSpot-API adapter (`ingest_schema.py from-csv`), legacy converter (`from-legacy`), validator (`validate`), and direct `threads.py --raw` consumption. Built & validated 2026 `work/pipeline/raw_emails.parquet` (**369,938 rows**, 595.4 MB, 0 errors).
@@ -155,33 +179,56 @@ One pipeline handles both the **2021–2025 historical backfill (~80k–100k thr
   - `staff_month_features.parquet`: **22,569 rows** (5,938 unique staff across 779 clients; 27 cols) — per-staff mentions, `praise_target`, `complaint_target` (+ v2 staff-issue proxy), performance/attendance/concern flags, and engagement/disengagement flags.
   - `alerts_queue.parquet`: **816 rows** strictly deduplicated on `(thread_key, mkey, signal)` across 341 clients (`escalation_to_management` 332, `overdue_unanswered` 201, `competitor_or_insourcing` 147, `notice_period_dispute` 136; automatically fires `severe_escalation` & `churn_threat` once native v3 labels arrive).
 
+### Step 7 — Production ML Framework (Uber MES Readiness) `[PLANNED BEFORE GO-LIVE]`
+- [ ] **WS 7.1 — Versioned Inference Bundle (`models/predict_tier1.py`):** Serialize Tier 1 into versioned bundles (`work/models/bundles/tier1_vN/` containing fitted vectorizers, SVDs, LightGBM/ModernBERT artifacts, split-conformal `t_low`/`t_high` thresholds, Wilson cutoffs, and full lineage manifest: git SHA, dataset snapshot hash, schema version `v3.0`, and `test`/`holdout` metrics).
+- [ ] **WS 7.2 — Automated MES Quality Gate (`models/mes_check.py` → `mes_scorecard.json`):** Compute Data-Plane + Control-Plane **PASS / WARN / FAIL** scorecard per release and scheduled batch: upstream data freshness & `raw_emails.parquet` schema gate, feature-serving PSI drift vs. `train` baseline, 3-band routing share drift, rolling 30-day offline human-eval recency, and weekly 5% Band 1/3 audit recall & precision.
+- [ ] **WS 7.3 — Shadow-Deployment Runner (`work/shadow/`):** Score live incoming batches with candidate Tier 1 / Tier 2 versions in parallel with production—logging predictions, 3-band routing deltas, latency, and agreement with zero impact on `alerts_queue.parquet`—and promote only after passing all MES SLOs.
+
 ---
 
 ## 5. Part 2: 2021–2025 Backfill, Production Rollout & Monitoring
 
 ### 2021–2025 Backfill (~80k–100k threads, once exports arrive)
-1. Extract 2021–2025 HubSpot exports into canonical `raw_emails.parquet` (prefer CSV/API if available to preserve `hs_timestamp` and avoid the 32,767-char Excel cap).
-2. Run cross-year `threads.py` (with stable `thread_key`, preserving `mkey`s) → `signals.py` → `catalog.py` (including `short_two_way`) → `client_context.py` → `staff_mentions.py`.
-3. Run Tier 1 (ModernBERT + LightGBM) across all 2021–2025 threads on GPU.
-4. Run Tier 2 (local vLLM + `BRIEF_V3`) on the ~25–40% routed threads (or 100% if GPU throughput permits).
+1. Extract 2021–2025 HubSpot exports into canonical `raw_emails.parquet` (prefer CSV/API if available to preserve `hs_timestamp` and avoid the 32,767-char Excel cap) and pass `ingest_schema.py validate`.
+2. Run cross-year `threads.py --raw` (with stable `thread_key`, preserving `mkey`s) → `signals.py` → `catalog.py` (including `short_two_way`) → `client_context.py` (`causal=True`) → `staff_mentions.py`.
+3. Run Tier 1 (`models/predict_tier1.py`) across all 2021–2025 threads using `Policy B` + 3-band triage routing.
+4. Run Tier 2 (`models/local_llm.py` + `BRIEF_V3`) on `Policy B`-routed threads (or 100% if GPU throughput permits).
 5. Hand-validate **~100–120 threads sampled across 2021–2024** in `labeler/` to verify historical accuracy and catch older domain/roster/template drift.
-6. Build 2021–2026 `client_month_features.parquet` and train the **predictive churn model** (LightGBM / survival model predicting 30/60/90-day disengagements from `SC Engagement List`), retiring `churn_risk_v3`.
+6. Build 2021–2026 `client_month_features.parquet`, `staff_month_features.parquet`, and `alerts_queue.parquet` for BI and downstream consumers *(predictive churn modeling owned separately)*.
 
 ### Production Target State
 
 | Step | Today | Production |
 |---|---|---|
-| Ingest | `extract_email.py` manual `.xlsx` | Scheduled adapter writing canonical `raw_emails.parquet` |
-| Threading & Context | Full batch rebuild | Incremental state in DuckDB/Postgres or partitioned Parquet keyed by `(thread_key, mkey)` + `client_context.py` |
-| Tier 1 | — | Versioned ModernBERT + LightGBM on GPU |
-| Tier 2 | Manual Claude Teams waves | Local vLLM batch service (`local_llm.py`) with `schema_v3.py` constrained JSON + quote retry (or enterprise API drop-in) |
-| Alerts & Feature Store | `labels.parquet`, `export.py`, Explorer | Daily `alerts_queue.parquet` + weekly/monthly `client_month_features.parquet` & `staff_month_features.parquet` |
-| Churn Model | `churn_risk_v3` rule | Trained LightGBM / survival model joined to StaffCentral, PB4108, and staff NPS |
+| Ingest | `extract_email.py` / `ingest_schema.py` | Scheduled adapter writing canonical `raw_emails.parquet` + automated schema/freshness gate (`validate_raw_emails`) |
+| Threading & Context | Full batch rebuild | Incremental state in DuckDB/Postgres or partitioned Parquet keyed by `(thread_key, mkey)` + strictly causal `client_context.py` |
+| Tier 1 | 3-round full-context LightGBM (`models/train_tier1.py`) | Versioned Tier 1 bundle (`models/predict_tier1.py`, LightGBM or ModernBERT-8k) with split-conformal/Wilson `Policy B` 3-band routing |
+| Tier 2 | Manual Claude Teams waves | Local vLLM batch service (`models/local_llm.py`) with `schema_v3.py` constrained JSON + quote retry (or enterprise API drop-in) |
+| Alerts & Feature Store | `build_features.py` → `work/features/` | Daily `alerts_queue.parquet` + weekly/monthly `client_month_features.parquet` & `staff_month_features.parquet` |
+| Quality & Release Gates | `models/audit_routing.py` | Automated Uber-MES scorecard (`models/mes_check.py`), shadow deployments (`work/shadow/`), and weekly 5% Band 1/3 audits |
+| Downstream Churn Model | Out of current scope (`churn_risk_v3` temporary alert tag) | Owned separately; consumes 2021–2026 `client_month_features.parquet` + StaffCentral / PB4108 / NPS |
 
-### Monitoring & Governance (Ongoing)
-- **Audit sample:** Route a 5% random sample of Tier 1-cleared threads through Tier 2 weekly (and periodically audit a slice via Claude Teams) to catch silent recall drift.
-- **Distribution drift:** Track weekly class shares per `topic`, `client_sentiment`, and `signal`; alert on shifts beyond control limits.
-- **Quarterly human QA:** Hand-label ~50–75 churn-focused threads per quarter in `labeler/` and retrain Tier 1 on versioned dataset snapshots.
+### Production ML Quality & Governance Framework (Modeled on Uber's Model Excellence Scores — MES)
+
+*Reference architecture requested by user (2026-12-16): [Uber Engineering — Model Excellence Scores: Enhancing the Quality of Machine Learning Systems at Scale](https://www.uber.com/us/en/blog/enhancing-the-quality-of-machine-learning-systems-at-scale/).*
+
+Move beyond one-off offline AUC checks to a **lifecycle-wide SRE-style SLI → SLO → PASS/FAIL scorecard** covering **Prototyping, Training, Deployment, and Prediction** across both **Data-Plane Quality** and **Control-Plane Safety**:
+
+#### 1. Data-Plane Quality Indicators (Continuous SLIs / SLOs)
+| Lifecycle Phase | Indicator (SLI) | HubSpot Production Implementation & Target SLO |
+|---|---|---|
+| **Data Validation & Freshness** | Upstream data quality, completeness & recency | Automated pre-inference gate on `raw_emails.parquet` (`ingest_schema.py validate`), `SC Engagement List`, and `staff_roster`: alert/halt on missing date partitions (like Sep 1–15), blank-body spikes, unmatched-domain spikes, or stale CRM snapshots beyond SLA. |
+| **Feature-Serving Alignment** | Zero training–serving skew | Single shared feature pipeline (`threads.py` → `signals.py` → `client_context.py` → `build_features.py`) for both offline training snapshots and daily/weekly scoring; log feature null rates and distribution quantiles (PSI/KS) comparing live batches vs. `train_v1` baseline. |
+| **Prediction & Distribution Drift** | Weekly class-share & score-band stability | Track weekly shares per `topic`, `client_sentiment`, `signal`, and **3-band triage volumes** (`Band 1` / `Band 2` / `Band 3`); alert on shifts beyond control limits (e.g., Band 2 LLM overflow >40% or sudden drop in `any_client_friction`). |
+| **Online Accuracy / Triage Audit** | Recall & precision in Band 1 and Band 3 | Weekly **5% random audit sample** of Band 1-cleared threads (and a slice of Band 3 auto-positives) routed through Tier 2 / Claude Teams to measure real false-negative rate and Band 3 precision drift in production. |
+| **Automated Retraining & Recency** | Model freshness & scheduled refresh | Versioned dataset snapshots (`train_vN.parquet` + manifest) incorporating quarterly human QA (`~50–75` churn-focused threads in `labeler/`) and fresh disengagements; scheduled/drift-triggered retraining pipeline with automatic promotion checks. |
+
+#### 2. Control-Plane Safety Guardrails (Release Gates)
+- **Reproducibility & Lineage:** Every trained model and feature build writes a machine-readable manifest (git SHA, dataset snapshot hash, schema version `v3.0`, feature list, split counts, `cal` thresholds `t_low`/`t_high`, and `test` + `temporal_holdout` metrics) so any production run is 100% reproducible.
+- **Automated Unit, Schema & Leakage Tests:** CI/pre-run checks verifying `schema_v3.py` validation (speaker rules, `topic_2 != topic`, quote verbatim check), zero key duplicates across feature store & `alerts_queue`, causal trailing-90d windows, and zero client overlap across `train`/`cal`/`test`.
+- **Rolling Offline Evaluation Coverage:** Every active Tier 1, Tier 2, and Churn model must pass automated offline evaluation on the held-out human benchmark (`Thread labels - validation sample.xlsx` + `temporal_holdout`) within a rolling window (e.g., 30 days) before deployment or renewal.
+- **Shadow-Deployment Validation:** New model versions (e.g., ModernBERT-8k replacing CPU LightGBM, or a new vLLM prompt/checkpoint) run in **shadow mode** on live incoming HubSpot threads in parallel with the active production model—logging predictions, 3-band routing splits, latency, and agreement deltas with **zero impact on `alerts_queue.parquet`**—and promote only after passing all MES SLOs.
+- **Unified Model Health Scorecard (`mes_scorecard.json` / dashboard):** Aggregate every indicator above into a single per-model **PASS / WARN / FAIL** health status (Data Freshness, Feature Skew, Offline Eval Recency, Shadow Coverage, Drift, Audit Recall/Precision, Retraining SLA) for engineering and leadership visibility.
 
 ---
 

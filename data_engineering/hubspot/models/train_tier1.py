@@ -358,9 +358,12 @@ def load_cached_bge(df: pd.DataFrame, models_dir: Path) -> tuple[np.ndarray, np.
     return None
 
 
+EXCLUDE_TAB_COLS = {"f_days_to_first_start", "f_capped_at_export"}
+
+
 def build_tabular_features(df: pd.DataFrame, tr_mask: np.ndarray) -> tuple[np.ndarray, list[str]]:
-    """All f_* numeric/bool/categorical features + CRM/activity interaction ratios (train-fitted cats)."""
-    num_cols = [c for c in df.columns if c.startswith("f_") and c not in CAT_COLS]
+    """All causal f_* numeric/bool/categorical features + CRM/activity interaction ratios (train-fitted cats)."""
+    num_cols = [c for c in df.columns if c.startswith("f_") and c not in CAT_COLS and c not in EXCLUDE_TAB_COLS]
     num_arr = np.column_stack([
         pd.to_numeric(df[c], errors="coerce").to_numpy(dtype=np.float32)
         for c in num_cols

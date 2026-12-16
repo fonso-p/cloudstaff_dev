@@ -339,6 +339,7 @@ def main() -> None:
     j = msgs.loc[top, ["tkey"]].join(qinfo, on="tkey")
     for a, b in (("from_email", "q_from"), ("from_name", "q_name"), ("sent", "q_sent"), ("to", "q_to"), ("cc", "q_cc")):
         msgs.loc[top, a] = j[b]
+    msgs["sent_is_utc"] = False
     if raw_headers is not None:
         rh = msgs.loc[top, ["row"]].join(raw_headers, on="row")
         msgs.loc[top, "from_email"] = rh["raw_from"].combine_first(msgs.loc[top, "from_email"])
@@ -347,6 +348,7 @@ def main() -> None:
         has_exact = rh["raw_has_exact"].fillna(False).to_numpy()
         top_idx = msgs.index[top]
         msgs.loc[top_idx[has_exact], "sent"] = rh["raw_utc"].to_numpy()[has_exact]
+        msgs.loc[top_idx[has_exact], "sent_is_utc"] = True
     msgs["top_matched"] = top & msgs.from_email.notna()
 
     # unmatched top messages: infer side from the signature, else from the message they reply to
@@ -394,7 +396,7 @@ def main() -> None:
     thread_rows = msgs[["row", "thread_id"]].drop_duplicates()
     # every copy's position in its logged email: pos k replies to pos k+1, and the header time
     # of pos k was written by the mail client of whoever wrote pos k-1 (needed for time zones)
-    copies = msgs[["row", "pos", "thread_id", "mkey", "from_email", "side", "sent", "sent_is_date_only", "template"]].copy()
+    copies = msgs[["row", "pos", "thread_id", "mkey", "from_email", "side", "sent", "sent_is_date_only", "sent_is_utc", "template"]].copy()
     copies["sent"] = pd.to_datetime(copies.sent)
     # one row per unique message: prefer a quoted copy (it has a header), then the longest text
     msgs["has_header"] = msgs.pos > 0

@@ -96,7 +96,15 @@ def build(args) -> None:
     cat = pd.read_parquet(W / "pipeline" / "catalog" / "thread_catalog.parquet")
     cat = cat[cat.thread_id.isin(ths)].set_index("thread_id")
     un = pd.read_parquet(W / "pipeline" / "catalog" / "unanswered.parquet").set_index("thread_id")
-    cc = pd.read_parquet(W / "full_run" / "client_context.parquet").set_index("thread_id")
+    cc_path = W / "full_run" / "client_context.parquet"
+    cc = pd.read_parquet(cc_path).set_index("thread_id") if cc_path.exists() else None
+    non_causal_vals = {"prospect_at_time", "boomerang_inactive", "never_staffed"}
+    if cc is None or bool(set(cc["client_status_pit"].dropna().unique()) & non_causal_vals):
+        print("client_context.parquet missing or non-causal; computing strictly causal client_context on the fly ...", flush=True)
+        from client_context import ClientContext
+        cc = ClientContext().at(lab.client, lab["first"], causal=True)
+        cc.index = lab.thread_id.values
+        cc.index.name = "thread_id"
     keys = pd.read_parquet(W / "pipeline" / "threads" / "thread_keys.parquet").set_index("thread_id")
     rs = pd.read_parquet(W / "pipeline" / "signals" / "responses.parquet")
     rs = rs[rs.thread_id.isin(ths) & rs.plausible]
@@ -156,8 +164,9 @@ def build(args) -> None:
     mf = message_features(ths)
     for c in mf.columns:
         t[c] = mf[c].reindex(t.index).values
-    for c in ["active_headcount", "headcount_delta_90d", "headcount_delta_180d", "tenure_months", "days_to_first_start",
-              "months_since_last_end", "spells", "client_status_pit", "capped_at_export"]:
+    # Strictly causal CRM features only (omit lookahead `days_to_first_start` and calendar artifact `capped_at_export`)
+    for c in ["active_headcount", "headcount_delta_90d", "headcount_delta_180d", "tenure_months",
+              "months_since_last_end", "spells", "client_status_pit"]:
         t[f"f_{c}"] = cc[c].reindex(t.index).values
 
     # ---- split
@@ -168,8 +177,8 @@ def build(args) -> None:
     notes = un.note.dropna().to_dict()
     print("building full texts ...", flush=True)
     tx = texts(lab, notes)
-    hdr = {th: crm_header(r.client_status_pit, r.active_headcount, r.tenure_months, r.headcount_delta_90d,
-                          r.days_to_first_start) for th, r in cc.reindex(t.index).iterrows()}
+    hdr = {th: crm_header(r.client_status_pit, r.active_headcount, r.tenure_months, r.headcount_delta_90d)
+           for th, r in cc.reindex(t.index).iterrows()}
     t["crm_header"] = [hdr[th] for th in t.index]
     t["text"] = [f"{hdr[th]}\n{tx.get(th, '')}" for th in t.index]
     t["text_chars"] = t.text.str.len()

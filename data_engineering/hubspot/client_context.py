@@ -12,17 +12,19 @@ status "bench"; no engagement date; disengaged before engaged; status "disengage
 A seat = an engagement with start <= date and (no end or end >= date). Category (Engaged / RTG / Hub) is per
 person, not per engagement, so every category counts.
 
-Per (client, as_of):
+Per (client, as_of) — strictly causal by default (`causal=True`, uses only `start <= as_of`):
     active_headcount          seats on that date
     client_status_pit         existing_client   active_headcount > 0
-                              prospect_at_time  no engagement started yet; a later one exists
-                              boomerang_inactive none active now, earlier ones ended, a later one starts
-                              former_client     none active now, earlier ones ended, none later (as of export)
-                              never_staffed     client not in the list (after cleaning)
+                              former_client     none active now, at least one earlier engagement ended
+                              not_yet_staffed   known client, no engagement started on or before as_of
                               unmatched         no client
-    tenure_months             months since the first engagement (null before it)
-    days_to_first_start       for prospects: days until the first engagement (staff start can lag signing)
-    months_since_last_end     for former / boomerang clients: months since the last seat ended
+                              (with `causal=False` / `--retrospective`, splits `not_yet_staffed` into
+                              `prospect_at_time` vs `never_staffed`, and `former_client` into
+                              `boomerang_inactive` vs `former_client`, using future starts — for offline
+                              cohort analysis only, never for ML features or production inference)
+    tenure_months             months since the first engagement with start <= as_of (null before it)
+    days_to_first_start       NaN in causal mode; populated only with `causal=False` (retrospective)
+    months_since_last_end     for former clients: months since the last seat ended before as_of
     headcount_delta_90d/180d  seats now minus seats 90 / 180 days earlier
     spells                    separate client spells started by as_of (a gap of 90+ days with 0 seats ends one)
     capped_at_export          as_of is after the list's export date: everything is as of the export date
@@ -106,8 +108,13 @@ class ClientContext:
         on = (j.start <= t) & (j.end.isna() | (j.end >= t))
         return on.groupby(j.qid).sum().reindex(q.qid).fillna(0).astype(int).values
 
-    def at(self, clients: pd.Series, as_of: pd.Series) -> pd.DataFrame:
-        """Context for each (client, as_of) pair; index follows the inputs."""
+    def at(self, clients: pd.Series, as_of: pd.Series, causal: bool = True) -> pd.DataFrame:
+        """Context for each (client, as_of) pair; index follows the inputs.
+
+        When `causal=True` (default), uses strictly `start <= as_of` so no future engagement
+        information leaks into ML features, CRM headers, or monthly feature-store rows.
+        Set `causal=False` only for retrospective offline cohort analysis.
+        """
         t0 = pd.to_datetime(pd.Series(as_of.values))
         t0 = (t0.dt.tz_localize(None) if t0.dt.tz is not None else t0).dt.normalize()
         # after the export the list knows nothing new: use the state on the export date, and flag it
@@ -121,27 +128,37 @@ class ClientContext:
         out["headcount_delta_180d"] = out.active_headcount - self.headcount(q, "t180")
         j = q[["qid", "client", "t"]].merge(self.e[["client", "start", "end"]], on="client")
         before = j[j.start <= j.t]
-        first = j.groupby("qid").start.min()
-        later = j[j.start > j.t].groupby("qid").start.min()
+        first_before = before.groupby("qid").start.min()
         ended = before[before.end.notna() & (before.end < before.t)]
         last_end = ended.groupby("qid").end.max()
-        out["first_start"] = first.reindex(out.index)
-        out["tenure_months"] = ((q.t.values - out.first_start) / pd.Timedelta(days=DAYS_PER_MONTH)).where(out.first_start <= q.t.values)
-        out["days_to_first_start"] = ((out.first_start - q.t.values).dt.days).where(out.first_start > q.t.values)
+        out["first_start"] = first_before.reindex(out.index)
+        out["tenure_months"] = ((q.t.values - out.first_start) / pd.Timedelta(days=DAYS_PER_MONTH)).where(out.first_start.notna())
         out["months_since_last_end"] = ((q.t.values - last_end.reindex(out.index)) / pd.Timedelta(days=DAYS_PER_MONTH))
         out["spells"] = before.groupby("qid").apply(self._spells).reindex(out.index).fillna(0).astype(int)
         has_before = out.index.isin(before.qid.unique())
-        has_later = out.index.isin(later.index)
         known = q.client.notna().values
-        in_list = q.client.isin(self.clients).values
-        status = np.select(
-            [~known, ~in_list, out.active_headcount.values > 0, ~has_before & has_later, has_before & has_later],
-            ["unmatched", "never_staffed", "existing_client", "prospect_at_time", "boomerang_inactive"],
-            "former_client")
-        out["client_status_pit"] = status
+        if causal:
+            out["days_to_first_start"] = np.nan
+            status = np.select(
+                [~known, out.active_headcount.values > 0, has_before],
+                ["unmatched", "existing_client", "former_client"],
+                "not_yet_staffed")
+            out["client_status_pit"] = status
+            out.loc[out.client_status_pit != "former_client", "months_since_last_end"] = np.nan
+        else:
+            first_any = j.groupby("qid").start.min().reindex(out.index)
+            later = j[j.start > j.t].groupby("qid").start.min()
+            out["days_to_first_start"] = ((first_any - q.t.values).dt.days).where(first_any > q.t.values)
+            has_later = out.index.isin(later.index)
+            in_list = q.client.isin(self.clients).values
+            status = np.select(
+                [~known, ~in_list, out.active_headcount.values > 0, ~has_before & has_later, has_before & has_later],
+                ["unmatched", "never_staffed", "existing_client", "prospect_at_time", "boomerang_inactive"],
+                "former_client")
+            out["client_status_pit"] = status
+            out.loc[out.client_status_pit != "former_client", "months_since_last_end"] = \
+                out.months_since_last_end.where(out.client_status_pit == "boomerang_inactive")
         out["capped_at_export"] = (t0 > self.export).values
-        out.loc[out.client_status_pit != "former_client", "months_since_last_end"] = \
-            out.months_since_last_end.where(out.client_status_pit == "boomerang_inactive")
         out.index = clients.index
         return out.drop(columns=["first_start"])
 
@@ -170,10 +187,11 @@ class ClientContext:
 def threads_cmd(args) -> None:
     lab = pd.read_parquet(args.labels, columns=["thread_id", "client", "first", "client_status"])
     cc = ClientContext()
-    ctx = cc.at(lab.client, lab["first"])
+    ctx = cc.at(lab.client, lab["first"], causal=not args.retrospective)
     out = pd.concat([lab[["thread_id"]], ctx], axis=1)
     out.to_parquet(args.out)
-    print(f"{len(out):,} threads -> {args.out}")
+    mode = "retrospective (NON-CAUSAL)" if args.retrospective else "causal (strict as_of)"
+    print(f"{len(out):,} threads [{mode}] -> {args.out}")
     print("client_status_pit:", out.client_status_pit.value_counts().to_dict())
     print("\nMyStaff client_status (rows) vs engagement-list client_status_pit (columns):")
     print(pd.crosstab(lab.client_status, out.client_status_pit).to_string())
@@ -193,6 +211,8 @@ def main() -> None:
     p = sub.add_parser("threads")
     p.add_argument("--labels", type=Path, default=DATA_DIR / "Hubspot email analysis" / "work" / "full_run" / "labels.parquet")
     p.add_argument("--out", type=Path, default=DATA_DIR / "Hubspot email analysis" / "work" / "full_run" / "client_context.parquet")
+    p.add_argument("--retrospective", action="store_true",
+                   help="Use future engagement starts to split prospect_at_time / boomerang_inactive (offline cohort analysis only)")
     p = sub.add_parser("clean", help="rebuild the engagement cache and print the cleaning steps")
     a = ap.parse_args()
     if a.cmd == "clean":

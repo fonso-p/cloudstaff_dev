@@ -143,8 +143,13 @@ def message_utc(work: Path) -> pd.DataFrame:
     times are `approx`. Messages with a date only get no UTC time.
     Returns mkey -> utc, approx (the median over the message's copies; learned/exact copies win)."""
     ms = pd.read_parquet(work / "signals" / "message_signals.parquet", columns=["mkey", "party", "thread_client"])
-    cp = pd.read_parquet(work / "threads" / "copies.parquet",
-                         columns=["row", "pos", "mkey", "from_email", "sent", "sent_is_date_only"])
+    import pyarrow.parquet as pq
+    cp_path = work / "threads" / "copies.parquet"
+    avail = set(pq.read_schema(cp_path).names)
+    cp_cols = ["row", "pos", "mkey", "from_email", "sent", "sent_is_date_only"]
+    if "sent_is_utc" in avail:
+        cp_cols.append("sent_is_utc")
+    cp = pd.read_parquet(cp_path, columns=cp_cols)
     party = ms.drop_duplicates("mkey").set_index("mkey").party
     client = ms.drop_duplicates("mkey").set_index("mkey").thread_client
     logged = pd.read_parquet(work / "threads" / "messages.parquet", columns=["row", "Username"])
@@ -153,10 +158,23 @@ def message_utc(work: Path) -> pd.DataFrame:
 
 def utc_by_mkey(cp: pd.DataFrame, party: pd.Series, client: pd.Series, logged: pd.DataFrame,
                 zones: bool = True) -> pd.DataFrame:
-    """message_utc's work, from frames: copies (row, pos, mkey, from_email, sent, sent_is_date_only), mkey ->
-    party, mkey -> thread client, and (row, Username) of the logged emails. signals.py calls this directly."""
+    """message_utc's work, from frames: copies (row, pos, mkey, from_email, sent, sent_is_date_only[, sent_is_utc]),
+    mkey -> party, mkey -> thread client, and (row, Username) of the logged emails. signals.py calls this directly.
+
+    Copies with `sent_is_utc=True` (e.g. pos == 0 rows from raw_emails.parquet with exact logged_utc) are kept
+    directly as exact UTC without quoter timezone conversion, and also act as reference UTC times for learning
+    quoter offsets/zones on quoted copies of the same mkey.
+    """
     tz_by_client = client_tz(load_clients())
-    cp = cp[["row", "pos", "mkey", "from_email", "sent", "sent_is_date_only"]].sort_values(["row", "pos"])
+    cols = ["row", "pos", "mkey", "from_email", "sent", "sent_is_date_only"]
+    has_utc_col = "sent_is_utc" in cp.columns
+    if has_utc_col:
+        cols.append("sent_is_utc")
+    cp = cp[cols].sort_values(["row", "pos"]).copy()
+    if not has_utc_col:
+        cp["sent_is_utc"] = False
+    else:
+        cp["sent_is_utc"] = cp["sent_is_utc"].fillna(False).astype(bool)
     above = cp.groupby("row").shift(1)
     cp["quoter"] = above.mkey.map(party)
     cp["quoter_email"] = above.from_email.str.lower()
@@ -165,21 +183,35 @@ def utc_by_mkey(cp: pd.DataFrame, party: pd.Series, client: pd.Series, logged: p
     logger = logged[["row", "Username"]].dropna().drop_duplicates("row").set_index("row").Username.str.lower() + "@cloudstaff.com"
     gap = cp.quoter_email.isna() & cp.quoter.eq("cloudstaff")
     cp.loc[gap, "quoter_email"] = cp.row[gap].map(logger)
-    ok = cp.pos.gt(0) & cp.sent.notna() & ~cp.sent_is_date_only.fillna(False).astype(bool)
+    is_utc = cp["sent_is_utc"]
+    ok = (cp.pos.gt(0) | is_utc) & cp.sent.notna() & ~cp.sent_is_date_only.fillna(False).astype(bool)
     cp = cp[ok].copy()
+    is_utc = cp["sent_is_utc"]
     ctz = cp.mkey.map(client).map(tz_by_client)
 
-    # 1. reference times: copies quoted by a client contact whose client zone is known
-    ref = cp[cp.quoter.isin(["client", "client?"]) & ctz.notna()].copy()
-    ref["utc"] = to_utc(ref.sent, ctz[ref.index]).dt.tz_localize(None)
-    ref_utc = ref.dropna(subset=["utc"]).groupby("mkey").utc.median()
-    # 2. each quoter's usual offset (local - UTC), from messages that also have a reference time
-    o = cp[cp.quoter_email.notna() & cp.mkey.isin(ref_utc.index)]
-    off = ((o.sent - o.mkey.map(ref_utc)).dt.total_seconds() / 1800).round() / 2     # hours, half-hour steps
-    off = off[off.abs() <= 14]
+    # 1. reference times: exact source UTC copies (pos == 0 from raw_emails) + copies quoted by a client contact in a known zone
+    exact_ref = (
+        pd.to_datetime(cp.loc[is_utc, "sent"]).groupby(cp.loc[is_utc, "mkey"]).median()
+        if is_utc.any() else pd.Series(dtype="datetime64[ns]")
+    )
+    ref = cp[~is_utc & cp.quoter.isin(["client", "client?"]) & ctz.notna()].copy()
+    if len(ref):
+        ref["utc"] = to_utc(ref.sent, ctz[ref.index]).dt.tz_localize(None)
+        client_ref = ref.dropna(subset=["utc"]).groupby("mkey").utc.median()
+    else:
+        client_ref = pd.Series(dtype="datetime64[ns]")
+    ref_utc = exact_ref.combine_first(client_ref)
+
+    # 2. each quoter's usual offset (local - UTC), from quoted messages that also have a reference time
+    o = cp[~is_utc & cp.quoter_email.notna() & cp.mkey.isin(ref_utc.index)]
+    if len(o):
+        off = ((o.sent - o.mkey.map(ref_utc)).dt.total_seconds() / 1800).round() / 2     # hours, half-hour steps
+        off = off[off.abs() <= 14]
+    else:
+        off = pd.Series(dtype="float64")
     learned, zone = {}, {}
     qe = o.quoter_email[off.index]
-    if zones:
+    if zones and len(off):
         # the offset each candidate zone had at each reference time (daylight saving included)
         ru = pd.DatetimeIndex(o.mkey.map(ref_utc)[off.index])
         zoff = pd.DataFrame({z: (ru.tz_localize("UTC").tz_convert(z).tz_localize(None) - ru).total_seconds() / 3600
@@ -195,23 +227,29 @@ def utc_by_mkey(cp: pd.DataFrame, party: pd.Series, client: pd.Series, logged: p
             zs = zshare.loc[q]
             if zs.max() >= 0.6 and zs.max() >= vc.iat[0] / len(s) - 0.05:
                 zone[q] = zs.idxmax()
-    # 3. UTC per copy: learned zone, else learned offset, else the old rule, else a guess
+    # 3. UTC per copy: exact source UTC, else learned zone, else learned offset, else the old rule, else a guess
     lz = cp.quoter_email.map(zone)
     lo = cp.quoter_email.map(learned).where(lz.isna())
     cp["utc"] = pd.NaT
-    hz, ho = lz.notna(), lo.notna()
+    cp["approx"] = True
+    if is_utc.any():
+        cp.loc[is_utc, "utc"] = pd.to_datetime(cp.loc[is_utc, "sent"]).values
+        cp.loc[is_utc, "approx"] = False
+    hz, ho = (~is_utc) & lz.notna(), (~is_utc) & lo.notna()
     if hz.any():
         cp.loc[hz, "utc"] = to_utc(cp.sent[hz], lz[hz]).dt.tz_localize(None).values
-    cp.loc[ho, "utc"] = cp.sent[ho] - pd.to_timedelta(lo[ho], unit="h")
-    has = hz | ho
-    cp["approx"] = ~has
-    rule = np.where(cp.quoter.isin(["cloudstaff", "cs_staff"]), CS_TZ,
-                    np.where(cp.quoter.isin(["client", "client?"]), ctz, None))
-    rule = pd.Series(rule, index=cp.index).where(lambda s: s.notna(), ctz.fillna(CS_TZ))
-    rest = ~has
-    cp.loc[rest, "utc"] = to_utc(cp.sent[rest], rule[rest]).dt.tz_localize(None).values
-    # a client quoter in a known zone is as good as a learned offset
-    cp.loc[rest & cp.quoter.isin(["client", "client?"]) & ctz.notna(), "approx"] = False
+        cp.loc[hz, "approx"] = False
+    if ho.any():
+        cp.loc[ho, "utc"] = cp.sent[ho] - pd.to_timedelta(lo[ho], unit="h")
+        cp.loc[ho, "approx"] = False
+    rest = ~is_utc & ~hz & ~ho
+    if rest.any():
+        rule = np.where(cp.quoter.isin(["cloudstaff", "cs_staff"]), CS_TZ,
+                        np.where(cp.quoter.isin(["client", "client?"]), ctz, None))
+        rule = pd.Series(rule, index=cp.index).where(lambda s: s.notna(), ctz.fillna(CS_TZ))
+        cp.loc[rest, "utc"] = to_utc(cp.sent[rest], rule[rest]).dt.tz_localize(None).values
+        # a client quoter in a known zone is as good as a learned offset
+        cp.loc[rest & cp.quoter.isin(["client", "client?"]) & ctz.notna(), "approx"] = False
     cp = cp[cp.utc.notna()]
     per_copy = cp[["row", "pos", "utc", "approx"]].copy()
     best = cp.groupby("mkey").approx.transform("min")
@@ -219,7 +257,8 @@ def utc_by_mkey(cp: pd.DataFrame, party: pd.Series, client: pd.Series, logged: p
     out = cp.groupby("mkey").agg(utc=("utc", "median"), approx=("approx", "first"))
     out.attrs["learned"] = len(learned)
     out.attrs["zones"] = len(zone)
-    out.attrs["per_copy"] = per_copy     # each quoted copy's own UTC time (row, pos): used for reply pairs
+    out.attrs["exact_top"] = int(is_utc.sum())
+    out.attrs["per_copy"] = per_copy     # each copy's own UTC time (row, pos): used for reply pairs
     return out
 
 
