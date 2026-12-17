@@ -1,23 +1,40 @@
 """Step 3: join everything the News Scraper and the register collectors gathered onto the leads."""
 
+import re
+import unicodedata
+
 import pandas as pd
 
 from .config import L
 from .enrich import (
-    add_cqc, add_ownership, add_roles, add_service_lines, add_subsectors, job_recency, register_events,
-    review_flags)
+    add_cqc, add_ownership, add_repd, add_roles, add_service_lines, add_subsectors, add_uk_accounts_size,
+    add_web_tech, job_recency, register_events, review_flags)
 from .events import _strength, apollo_vs_news, best_detail, hiring_band, target_check
-from .helpers import blank
+from .helpers import blank, series_to_account_id
 from .rules import (
     CONFIDENCE_FACTOR, HIRING_SCORE, NEWS_EVENTS, OTHER_NEWS_POINTS, OWN_SITE_SOURCE, PARENT_FACTOR,
     REGISTER_SCORED)
 
 
+def _parent_id_val(v):
+    if blank(v):
+        return ""
+    s = str(v).strip()
+    m = re.search(r"\(([^()]+)\)\s*$", s)
+    if m and "." in m.group(1):
+        return "parent-" + re.sub(r"^www\.", "", m.group(1).strip().lower())
+    folded = unicodedata.normalize("NFKD", s.replace("Ø", "O").replace("ø", "o")).encode("ascii", "ignore").decode("ascii")
+    folded = re.sub(r"\([^)]*\)", " ", folded).lower()
+    folded = re.sub(r"\b(ltd|limited|plc|llp|llc|inc|gmbh|uk|group)\b", " ", folded)
+    k = re.sub(r"[^a-z0-9]", "", folded)[:24]
+    return f"parent-{k}" if k else ""
+
+
 def add_collected(leads, out_dir, as_of):
     s_all = pd.read_csv(out_dir / "company_summary.csv", keep_default_na=False, na_values=[""], dtype=str)
     parents = s_all[s_all["company_id"].str.startswith("parent-")].set_index("company_id")
-    s = s_all[s_all["company_id"].str.startswith("apollo-")].copy()
-    s["account_id"] = "AP-" + s["company_id"].str.replace("^apollo-", "", regex=True)
+    s = s_all[s_all["company_id"].str.startswith(L.id_prefix)].copy()
+    s["account_id"] = series_to_account_id(s["company_id"], L)
     keep = {"news_status": "news_status", "news_signal": "news_signal", "news_signal_date": "news_signal_date",
             "signal_confidence": "signal_confidence", "headline": "news_headline", "url": "news_url", "publisher": "news_publisher",
             "matched_articles": "matched_articles", "distinct_stories": "distinct_stories", "events_not_other": "events_not_other",
@@ -35,8 +52,8 @@ def add_collected(leads, out_dir, as_of):
     ev_all = ev_all[ev_all["signal_type"] == "news"].copy()
     ev_all["published"] = pd.to_datetime(ev_all["published_at"], errors="coerce")
     pev = ev_all[ev_all["company_id"].str.startswith("parent-")].copy()
-    ev = ev_all[ev_all["company_id"].str.startswith("apollo-")].copy()
-    ev["account_id"] = "AP-" + ev["company_id"].str.replace("^apollo-", "", regex=True)
+    ev = ev_all[ev_all["company_id"].str.startswith(L.id_prefix)].copy()
+    ev["account_id"] = series_to_account_id(ev["company_id"], L)
 
     # a person's review of the chosen event wins over the scraper's category (event_overrides.csv); applies to parents too
     overrides = pd.read_csv(L.event_overrides, dtype=str) if L.event_overrides.exists() else pd.DataFrame()
@@ -73,7 +90,7 @@ def add_collected(leads, out_dir, as_of):
                              for a, s, d in zip(leads["account_id"], leads["news_signal"], leads["news_signal_date"])]
 
     # parent company: its relevant event counts at PARENT_FACTOR when stronger than the lead's own news; marked "Parent"
-    leads["parent_id"] = "parent-" + leads["parent_company"].fillna("").str.extract(r"\(([^()]+)\)\s*$")[0].fillna("").str.lower().str.replace("^www\\.", "", regex=True)
+    leads["parent_id"] = leads["parent_company"].map(_parent_id_val)
     pcols = {"company_name": "parent_name", "news_signal": "parent_signal", "news_signal_date": "parent_signal_date",
              "signal_confidence": "parent_confidence", "headline": "parent_headline", "url": "parent_url", "news_status": "parent_news_status"}
     leads = leads.merge(parents[list(pcols)].rename(columns=pcols), left_on="parent_id", right_index=True, how="left")
@@ -132,7 +149,10 @@ def add_collected(leads, out_dir, as_of):
         # hiring points count only roles Cloudstaff fills; a read careers page with none of them is a real zero
         leads.loc[leads["jobs_status"] == "ok", "job_postings_30d"] = leads["roles_we_fill_30d"].fillna(0)
     leads = add_service_lines(leads, L.jobs_db)
+    leads = add_web_tech(leads, L.jobs_db)
     leads = add_cqc(leads)
+    leads = add_repd(leads)
+    leads = add_uk_accounts_size(leads)
     leads = review_flags(leads)
     leads = target_check(leads)                    # needs the Companies House UK SIC, so after the scraper results
     leads = add_subsectors(leads)

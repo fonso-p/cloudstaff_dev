@@ -1,0 +1,6 @@
+company_name,aliases,context,ambiguous,note
+Field,Field Energy,renewable energy,yes,Single common word; requires energy context
+Egg,Egg Solar,solar energy,yes,Single common word; requires solar/energy context
+Low Carbon,Low Carbon Energy,renewable energy,yes,Generic phrase; requires company/developer context
+Pulse,Pulse Clean Energy,energy storage,yes,Common word
+Adepta,,accountancy,yes,Short name shared across industries

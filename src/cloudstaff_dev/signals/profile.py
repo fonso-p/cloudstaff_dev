@@ -115,10 +115,39 @@ def keywords(texts, name):
     return out[:MAX_KEYWORDS]
 
 
+# Cloud software & accounting accreditations detected from homepage / About visible text + image alt badges.
+# Zero extra HTTP requests; used by lead grading for pitch & cloud-readiness chips.
+TECH_PATTERNS = {
+    "Xero": r"\bxero\b",
+    "QuickBooks": r"\bquickbooks\b",
+    "Sage": r"\bsage\s*(?:50|200|one|accounting|payroll|business|cloud|partner)\b",
+    "FreeAgent": r"\bfreeagent\b",
+    "Dext": r"\bdext\b|receipt ?bank",
+    "IRIS": r"\biris\s+(?:software|elements|accountancy|payroll|cloud|practice)\b",
+    "Karbon": r"\bkarbon\b",
+    "TaxCalc": r"\btaxcalc\b",
+    "CCH": r"\bcch\s+(?:central|oneclick|software)\b|wolters kluwer",
+    "BrightPay": r"\bbrightpay\b",
+    "AutoEntry": r"\bautoentry\b",
+    "ICAEW": r"\bicaew\b|chartered accountants in england",
+    "ACCA": r"\bacca\b|association of chartered certified",
+    "AAT": r"\baat\b(?:\s+(?:licensed|accountant|member|qualified))",
+    "CIMA": r"\bcima\b|chartered institute of management accountants",
+    "CTA": r"\bchartered tax advis[eo]r|\bciot\b",
+    "ICAS": r"\bicas\b",
+}
+
+
+def _tech_hits(soup) -> list[str]:
+    alts = " ".join(img.get("alt") or "" for img in soup.find_all("img"))
+    blob = f"{soup.get_text(' ', strip=True)[:30000]} {alts}"
+    return [k for k, rx in TECH_PATTERNS.items() if re.search(rx, blob, re.I)]
+
+
 def build(company):
     """The card as a dict. Never raises: a failure comes back as status 'site unreachable: <reason>'."""
     card = {"status": "", "built_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "site_name": "", "description": "",
-            "legal_name": "", "alt_names": [], "ticker": "", "people": [], "city": "", "keywords": [], "pages": []}
+            "legal_name": "", "alt_names": [], "ticker": "", "people": [], "city": "", "keywords": [], "tech_hits": [], "pages": []}
     if not company.domain:
         card["status"] = "no website"
         return card
@@ -151,6 +180,7 @@ def build(company):
     for url, html in pages:
         soup = BeautifulSoup(html, "html.parser")
         card["pages"].append(url)
+        card["tech_hits"] += _tech_hits(soup)
         title = soup.title.get_text(" ", strip=True) if soup.title else ""
         desc = _meta(soup, "og:description", "description")
         card["site_name"] = card["site_name"] or _meta(soup, "og:site_name")
@@ -172,6 +202,7 @@ def build(company):
         card["alt_names"].insert(0, card["site_name"])
     card["alt_names"] = [n for n in dict.fromkeys(card["alt_names"]) if core_name(n).lower() != name.lower() and len(n) <= 40][:5]
     card["people"] = list(dict.fromkeys(p.strip() for p in card["people"] if len(p.strip()) >= 5))[:10]
+    card["tech_hits"] = list(dict.fromkeys(card["tech_hits"]))
     card["keywords"] = keywords(texts, name)
     card["status"] = "ok" if card["keywords"] or card["people"] or card["ticker"] else "ok (little found)"
     return card

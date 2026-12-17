@@ -22,9 +22,21 @@ _norm = lambda s: re.sub(r"[^a-z0-9]", "", str(s).lower().replace("&", "and"))  
 _INDUSTRY = {_norm(v): g for g, vs in INDUSTRY_GROUPS.items() for v in vs}
 
 
-def industry_group(apollo_industry):
-    """Apollo uses LinkedIn's lower-case names ('hospital & health care'); HubSpot's are 'Hospital & Health Care'."""
-    return _INDUSTRY.get(_norm(apollo_industry)) if isinstance(apollo_industry, str) else None
+def industry_group(raw_industry, aliases=None):
+    """Map a source industry name to one of Cloudstaff's 18 industry groups.
+    Checks optional list-specific aliases first, then Cloudstaff's taxonomy (normalised)."""
+    if not isinstance(raw_industry, str) or not raw_industry.strip():
+        return None
+    if aliases:
+        hit = aliases.get(raw_industry.strip().lower())
+        if hit:
+            return hit
+    return _INDUSTRY.get(_norm(raw_industry))
+
+
+def series_to_account_id(s, lst):
+    """Vectorised conversion of scraper company_id Series -> grading account_id Series for the current list."""
+    return lst.account_prefix + s.astype(str).str.replace(f"^{re.escape(lst.id_prefix)}", "", regex=True)
 
 
 def band(n):

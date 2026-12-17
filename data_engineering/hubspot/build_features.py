@@ -108,8 +108,8 @@ def load_v3_labels(labels_path: Path, thread_keys_path: Path) -> pd.DataFrame:
             "client_sentiment": mapped["client_sentiment"].values,
             "signals": mapped["signals"].values,
             "any_client_friction": mapped["any_client_friction"].astype(bool).values,
-            "complaint_target": [None] * len(raw),
-            "complaint_severity": [None] * len(raw),
+            "complaint_target": mapped["complaint_target"].values,      # null on v2 rows, set on native v3 rows
+            "complaint_severity": mapped["complaint_severity"].values,
             "praise_target": mapped["praise_target"].values,
             "reduce_reason": mapped["reduce_reason"].values,
             "client_status_pit": raw["client_status"].values if "client_status" in raw.columns else None,
@@ -119,7 +119,8 @@ def load_v3_labels(labels_path: Path, thread_keys_path: Path) -> pd.DataFrame:
             "label_source": raw["label_source"].values if "label_source" in raw.columns else "main_run",
             "digest_hid_messages": raw["digest_hid_messages"].fillna(False).astype(bool).values
             if "digest_hid_messages" in raw.columns else False,
-            "source_label_version": "v2_mapped_to_v3",
+            "source_label_version": raw["schema_version"].fillna("v2_mapped_to_v3").values
+            if "schema_version" in raw.columns else "v2_mapped_to_v3",
         })
     else:
         sigs = raw["signals"].map(lambda x: list(x) if isinstance(x, (list, tuple, np.ndarray)) else [])

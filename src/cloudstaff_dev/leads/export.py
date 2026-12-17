@@ -12,7 +12,7 @@ from cloudstaff_dev.scoring.priority import NEWS_STRENGTH, RECENCY
 from .config import L
 from .enrich import load_reviews, review_of
 from .events import cqc_event_homes, load_overrides
-from .helpers import blank, jsonable
+from .helpers import blank, jsonable, series_to_account_id
 from .rules import CONFIDENCE_FACTOR, EVENT_WINDOW_DAYS, GOAL, NEWS_EVENTS, OWN_SITE_SOURCE, REGISTER_SCORED, SCORING
 
 
@@ -43,7 +43,8 @@ def readout(leads, events, apollo_files, n_contacts):
 
 
 RELEVANT_DAYS = 365                                # Relevant events table: the last 12 months (user, 23 Nov 2026)
-SOURCE_LABEL = {"cqc": "CQC register", "fts": "Public contract", "manual": "Hand-labelled", OWN_SITE_SOURCE: "Own website"}
+SOURCE_LABEL = {"cqc": "CQC register", "repd": "UK REPD", "fts": "Public contract",
+                "officers": "Companies House officers", "manual": "Hand-labelled", OWN_SITE_SOURCE: "Own website"}
 
 
 def relevant_events(r, e, pe, contracts, overrides, homes, as_of):
@@ -105,7 +106,7 @@ def relevant_events(r, e, pe, contracts, overrides, homes, as_of):
     return group_relevant(out)
 
 
-LEAD_SOURCE = {"fts": 0, "cqc": 1, "": 2, "manual": 3, OWN_SITE_SOURCE: 4}   # which report heads a group: registers, then news
+LEAD_SOURCE = {"fts": 0, "cqc": 1, "repd": 1, "": 2, "officers": 3, "manual": 3, OWN_SITE_SOURCE: 4}   # which report heads a group: registers, then news
 
 
 def group_relevant(rows):
@@ -140,12 +141,16 @@ def lead_signals(r, e):
     out = []
     if e is not None:
         src = e["source"].fillna("")
-        if (e["category"].isin(NEWS_EVENTS) & ~src.isin(["cqc", "fts"])).any():
+        if (e["category"].isin(NEWS_EVENTS) & ~src.isin(["cqc", "repd", "fts", "officers"])).any():
             out.append("news")                         # a news event (publisher, own site or hand-labelled)
         if (src == "cqc").any():
             out.append("cqc")
+        if (src == "repd").any():
+            out.append("repd")
         if (src == "fts").any():
             out.append("contract")
+        if (src == "officers").any():
+            out.append("new_director")
     if not blank(r.get("job_postings_30d")) and r["job_postings_30d"] > 0:
         out.append("hiring")                           # roles Cloudstaff fills, posted in the last 30 days
     if r.get("parent_signal") in NEWS_EVENTS:
@@ -164,6 +169,14 @@ def lead_signals(r, e):
         out.append("owner")
     if not blank(r.get("officer_contacts")):
         out.append("director")
+    if not blank(r.get("web_tech")):
+        out.append("web_tech")
+    if r.get("buyer_fit") == "Mid-market target":
+        out.append("midmarket")
+    if r.get("uk_accounts_dormant") is True:
+        out.append("dormant")
+    if not blank(r.get("recent_director_appointments")) and "new_director" not in out:
+        out.append("new_director")
     return out
 
 
@@ -188,13 +201,13 @@ def save(leads, contacts, events, parent_events, jobs_by_lead, info, name, as_of
     cqc_by, con_awards = {}, {}
     if L.cqc_locations.exists():
         cl = pd.read_csv(L.cqc_locations, dtype=str, keep_default_na=False)
-        cl["account_id"] = "AP-" + cl["company_id"].str.replace("^apollo-", "", regex=True)
+        cl["account_id"] = series_to_account_id(cl["company_id"], L)
         cols = ["location_name", "city", "registered_on", "care_home", "beds", "rating", "rating_published", "service_types", "location_id"]
         cqc_by = {k: g.sort_values("registered_on", ascending=False)[cols].to_dict("records") for k, g in cl.groupby("account_id")}
     ca_path = L.register_files["Find a Tender"]
     if ca_path.exists():
         ca = pd.read_csv(ca_path, dtype=str, keep_default_na=False)
-        ca["account_id"] = "AP-" + ca["company_id"].str.replace("^apollo-", "", regex=True)
+        ca["account_id"] = series_to_account_id(ca["company_id"], L)
         cols = ["date", "buyer", "headline", "value", "currency", "cpv_desc", "url", "supplier_name", "match"]
         reviews, names = load_reviews(), dict(zip(leads["account_id"], leads["company_name"]))
         for i, x in ca.iterrows():
@@ -225,7 +238,14 @@ def save(leads, contacts, events, parent_events, jobs_by_lead, info, name, as_of
         row["contacts"] = [] if cg is None else [{k: jsonable(v) for k, v in x.items() if k != "account_id"} for x in cg.to_dict("records")]
         rows.append(row)
     S = SCORING
+    has_apollo_funding = bool(leads["apollo_latest_funding"].notna().any())
+    has_cqc = bool("cqc_locations" in leads.columns and leads["cqc_locations"].notna().any())
+    has_repd = bool("repd_projects" in leads.columns and leads["repd_projects"].notna().any())
+    has_web_tech = bool("web_tech" in leads.columns and leads["web_tech"].notna().any())
     data = {"meta": {"title": L.title, "subtitle": L.subtitle, "source": L.source,
+                     "source_format": L.source_format, "source_label": L.source_label,
+                     "has_apollo_funding": has_apollo_funding, "has_cqc": has_cqc, "has_repd": has_repd,
+                     "has_web_tech": has_web_tech, "has_buyer_fit": bool("buyer_fit" in leads.columns),
                      "extract": info["apollo_extract"], "generated": dt.datetime.now().isoformat(timespec="seconds"),
                      "as_of": as_of.strftime("%Y-%m-%d"), "team": L.team, "fit_country": L.fit_country,
                      "max_points": S["max_points"][GOAL], "news_strength": NEWS_STRENGTH, "recency": RECENCY,

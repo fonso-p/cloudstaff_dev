@@ -15,9 +15,11 @@ One row per labelled thread (labels_v1.parquet), with:
                     mask_competitor_or_insourcing     b000-b049: pre-tightening prospect / partner FPs (or mask_signals)
                     mask_nature                       b000-b119: scrubbed input shifted nature (p=0.0005)
                     mask_staff_involved_llm           b000-b119: scrubbing hid names (use y_staff_involved_det)
-                    mask_v3_new_fields                churn_threat, complaint_target, complaint_severity: v2 never asked
+                    mask_v3_new_fields                churn_threat, complaint_target, complaint_severity: v2 never
+                                                      asked (False on rows labelled natively on brief v3)
                     mask_subtopic_new                 v2 subtopic "other" may be one of the 7 new v3 subtopics
-  is_fulltext_label   label_source == fulltext_relabel (labeller read every message in full)
+  is_fulltext_label   input_mode == fulltext (labeller read every message in full: group1 relabels, short_two_way)
+  is_v3_label         schema_version == v3.0 (brief v3 on full text: group1 from g091, short_two_way)
   split           train / cal / test, 70 / 15 / 15, grouped by client (stable md5 hash of the client name)
   temporal_holdout  the thread's last message is in the final 2 months of the export (>= HOLDOUT_FROM)
 
@@ -130,18 +132,21 @@ def build(args) -> None:
     t["y_churn_risk_v2"] = lab.churn_risk.values
 
     bn = lab.batch_num.astype("Int64").fillna(-1).to_numpy()
-    full = (lab.label_source == "fulltext_relabel").to_numpy()
+    full = lab.input_mode.eq("fulltext").to_numpy()
     t["is_fulltext_label"] = full
+    t["is_v3_label"] = ~v3.mask_churn_threat.to_numpy()
     t["mask_signals"] = (lab.digest_hid_messages.fillna(False).to_numpy() & ~full)
     t["mask_notice_period_dispute"] = v3.mask_notice_period_dispute.to_numpy() | t.mask_signals.to_numpy()
     t["mask_competitor_or_insourcing"] = ((bn < 50) & ~full) | t.mask_signals.to_numpy()
     t["mask_nature"] = (bn < 120) & ~full
     t["mask_staff_involved_llm"] = (bn < 120) & ~full
-    t["mask_v3_new_fields"] = True          # churn_threat / complaint_target / complaint_severity
-    t["mask_subtopic_new"] = (v3.subtopic == "other").to_numpy()
-    # y_churn_threat etc. exist as columns (all null) so Tier 1 / Tier 2 heads have a fixed layout
-    for c in ["churn_threat", "complaint_target", "complaint_severity"]:
-        t[f"y_{c}"] = None
+    # churn_threat / complaint_target / complaint_severity: v2 never asked them; native v3 rows carry them
+    t["mask_v3_new_fields"] = v3.mask_churn_threat.to_numpy()
+    t["mask_subtopic_new"] = ((v3.subtopic == "other") & v3.mask_churn_threat).to_numpy()
+    # the columns exist on every row (null where masked) so Tier 1 / Tier 2 heads have a fixed layout
+    t["y_churn_threat"] = [None if m else bool(y) for m, y in zip(t.mask_v3_new_fields, t.y_churn_threat)]
+    for c in ["complaint_target", "complaint_severity"]:
+        t[f"y_{c}"] = v3[c].where(~v3.mask_churn_threat, None).values
 
     # ---- tabular features
     F = {"messages": "f_messages", "client_msgs": "f_client_msgs", "cs_msgs": "f_cs_msgs", "staff_msgs": "f_staff_msgs",
@@ -192,6 +197,7 @@ def build(args) -> None:
            "split_clients": t.groupby("split").client.nunique().to_dict(),
            "temporal_holdout": int(t.temporal_holdout.sum()),
            "masked": {c: int(t[c].sum()) for c in t.columns if c.startswith("mask_")},
+           "v3_labels": int(t.is_v3_label.sum()), "fulltext_labels": int(t.is_fulltext_label.sum()),
            "positives_by_split": {s: {k: int(v) for k, v in t[t.split == s][[f"y_{x}" for x in SIGNALS] + ["y_any_client_friction"]].sum().items()}
                                   for s in ("train", "cal", "test")},
            "text_chars": {q: int(t.text_chars.quantile(p)) for q, p in [("p50", .5), ("p90", .9), ("p99", .99), ("max", 1)]}}

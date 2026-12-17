@@ -214,15 +214,16 @@ details.ev-box .ev-body{padding:4px 12px 12px}
 
     <div class="filters" id="filters">
       <div class="frow"><span class="frow-label">Which leads</span>
-        <label title="The Apollo export the lead came from">Apollo list <span class="src">(Apollo)</span><select id="fList"></select></label>
+        <label id="lblList" title="The source list / market the lead came from"><span id="lblListTxt">Apollo list</span> <span class="src" id="lblListSrc">(Apollo)</span><select id="fList"></select></label>
         <label>Grade<select id="fGrade"></select></label>
         <label>Act now<select id="fAct"><option value="All">All leads</option><option value="yes">Act now only</option></select></label>
         <label>Hiring<select id="fHire"><option value="All">All</option><option value="new">New roles in the last 30 days</option><option value="open">Any open roles</option><option value="none">No open roles</option><option value="unknown">Careers page not read</option></select></label>
         <label title="Keywords found on the company's own website (News Scraper website card)">Service line <span class="src">(its website)</span><select id="fService"></select></label>
-        <label title="CQC service types when the lead is in the CQC register, else the activity codes (Apollo US SIC / NAICS, Companies House UK SIC)">Sub-sector <span class="src">(CQC, else codes)</span><select id="fSub"></select></label>
-        <label title="Who controls the company: Companies House register of people with significant control, followed up the chain of owning companies; Apollo's parent and PE buyout news as cross-checks. A flag, no points. Owner-managed = the BDM target (fewer layers of sign-off)">Ownership <span class="src">(Companies House)</span><select id="fOwn"></select></label>
-        <label title="Apollo's 'Latest Funding' label (undated), compared with the news">Apollo funding <span class="src">(Apollo)</span><select id="fApollo"><option value="All">All</option><option value="any">Has an Apollo label</option><option value="matches the news">Matches the news</option><option value="news shows a different event">News shows a different event</option><option value="not in the news">Not in the news</option><option value="news only">Deal in the news, no Apollo label</option></select></label>
-        <label title="Activity codes first (Apollo US SIC / NAICS, Companies House UK SIC), then website service lines, then Apollo's industry label">Target industry <span class="src">(codes, then Apollo)</span><select id="fTarget"><option value="All">All</option><option value="on">In the list's target industry</option><option value="off">Outside target industry (check it matches)</option></select></label>
+        <label id="lblSub" title="Source value-chain roles, CQC service types, or activity codes (SIC / NAICS)"><span id="lblSubTxt">Sub-sector</span> <span class="src" id="lblSubSrc">(CQC, else codes)</span><select id="fSub"></select></label>
+        <label title="Who controls the company: Companies House register of people with significant control, followed up the chain of owning companies; parent and PE buyout news as cross-checks. A flag, no points. Owner-managed = the BDM target (fewer layers of sign-off)">Ownership <span class="src">(Companies House)</span><select id="fOwn"></select></label>
+        <label id="lblBuyer" title="Mid-market buyer-fit indicator separating agile owner-managed mid-market firms from listed conglomerates, micro practices, and dormant shell SPVs">Buyer fit <span class="src">(ICP lens)</span><select id="fBuyer"></select></label>
+        <label id="lblApollo" title="Apollo's 'Latest Funding' label (undated), compared with the news">Apollo funding <span class="src">(Apollo)</span><select id="fApollo"><option value="All">All</option><option value="any">Has an Apollo label</option><option value="matches the news">Matches the news</option><option value="news shows a different event">News shows a different event</option><option value="not in the news">Not in the news</option><option value="news only">Deal in the news, no Apollo label</option></select></label>
+        <label id="lblTarget" title="Activity codes first (US SIC / NAICS, Companies House UK SIC), then website service lines, then source industry label">Target industry <span class="src" id="lblTargetSrc">(codes, then Apollo)</span><select id="fTarget"><option value="All">All</option><option value="on">In the list's target industry</option><option value="off">Outside target industry (check it matches)</option></select></label>
         <button class="btn btn-blue reset" id="btnReset"><i class="fa-solid fa-rotate-left"></i>Reset</button>
       </div>
       <div class="frow"><span class="frow-label">Has these signals</span>
@@ -241,7 +242,7 @@ details.ev-box .ev-body{padding:4px 12px 12px}
           <span class="badge b-blue">hiring / filing</span> no points (older or on-site hiring, Companies House changes) ·
           <span class="badge b-parent"><i class="fa-solid fa-sitemap"></i>parent</span> parent company's event ·
           <span class="badge b-purple">fit</span> clearly above the usual rate · Checks (data that needs a look, events that need review) are shown in the company panel, not in this table.
-          The <span class="badge b-warn"><i class="fa-solid fa-database"></i>Apollo</span> column holds what comes from the Apollo export: its funding label (undated, no points), parent company. In Best contact, a green <span class="badge b-ok">owner</span> badge = owns or controls it, an outlined <span class="badge b-service">director</span> badge = runs it (Companies House officers list); a small <span class="badge b-new">new</span> next to a name = appointed as an officer in the last 3 months.
+          <span id="apolloLegend">The <span class="badge b-warn"><i class="fa-solid fa-database"></i>Apollo</span> column holds what comes from the Apollo export: its funding label (undated, no points), parent company.</span> In Best contact, a green <span class="badge b-ok">owner</span> badge = owns or controls it, an outlined <span class="badge b-service">director</span> badge = runs it (Companies House officers list); a small <span class="badge b-new">new</span> next to a name = appointed as an officer in the last 3 months.
           What the company does (service lines, software, group) is in its profile: click a row.</div>
         <div class="tools"><input id="listSearch" placeholder="Search company, city, contact, reason"><span class="note" style="margin:0">Click a row for the evidence, the score and the contacts. Click a column header to sort.</span></div>
         <div class="tbl-wrap" id="tLeads"></div></div></div>
@@ -252,7 +253,7 @@ details.ev-box .ev-body{padding:4px 12px 12px}
     <section class="page" id="p-overview">
       <div class="kpis" id="kpisOver"></div>
       <div class="grid g2">
-        <div class="card"><div class="card-head"><h3>Grade by Apollo list</h3><span>leads</span></div>
+        <div class="card"><div class="card-head"><h3 id="gradeChartTitle">Grade by lead list</h3><span>leads</span></div>
           <div class="card-body"><div class="chart"><canvas id="cGrade"></canvas></div><div class="note">Tiers are ranks within each Apollo list (separate campaigns): the top 10% of a list are Tier 1, the next 30% Tier 2. Tier 3 = no scored signal (a scored event (news, CQC, contract or parent), roles we fill posted in the last 30 days, or a confirmed competitor client; fit alone doesn't count), whatever the score. Equal scores share the higher tier, so a tier can be larger than its share. Leads outside the list's target industry are tiered too; the company panel says to check that the industry matches. Excluded = in administration, liquidation or strike-off.</div></div></div>
         <div class="card"><div class="card-head"><h3>Where the points come from</h3><span>average points per lead, by list</span></div>
           <div class="card-body"><div class="chart"><canvas id="cPts"></canvas></div><div class="note" id="ptsNote"></div></div></div>
@@ -292,10 +293,10 @@ details.ev-box .ev-body{padding:4px 12px 12px}
           <div class="card-body"><div class="chart"><canvas id="cOwnSrc"></canvas></div><div class="note">The ownership check needs the company's registration number: the Companies House name match first, then the CQC register's provider numbers, then the number printed on the company's own website (checked against the register).</div></div></div>
       </div>
       <div class="grid g2">
-        <div class="card"><div class="card-head"><h3>Apollo funding against the news</h3><span>companies with an Apollo label, by type</span></div>
+        <div class="card" id="cardFund"><div class="card-head"><h3>Apollo funding against the news</h3><span>companies with an Apollo label, by type</span></div>
           <div class="card-body"><div class="chart"><canvas id="cFund"></canvas></div><div class="note">Apollo gives the type of the latest funding but no date or amount. "Matches the news" = the news found the same kind of event (e.g. Apollo M&amp;A, news: bought by…). "News shows a different event" = both have something, but not the same (e.g. Apollo Debt Financing, news: PE buyout). "Not in the news" = nothing to date it. Apollo funding earns no points either way; how to reconcile the two is still open.</div></div></div>
-        <div class="card"><div class="card-head"><h3>Contacts in the export</h3><span>people, by seniority and list</span></div>
-          <div class="card-body"><div class="chart"><canvas id="cContacts"></canvas></div><div class="note">All emails in these exports are marked Verified by Apollo (ZeroBounce). Decision-makers = owner, founder, C-suite, partner, VP or director.</div></div></div>
+        <div class="card"><div class="card-head"><h3>Contacts in the source list</h3><span>people, by seniority and list</span></div>
+          <div class="card-body"><div class="chart"><canvas id="cContacts"></canvas></div><div class="note" id="contactsChartNote">Decision-makers = owner, founder, C-suite, partner, VP or director.</div></div></div>
       </div>
       <div class="card"><div class="card-head"><h3>Coverage by source</h3><span>companies in the current filters</span></div><div class="card-body"><div class="tbl-wrap" id="tCoverage"></div><div class="note">Every source is recorded per company, so a failed check never reads as "nothing found".</div></div></div>
     </section>
@@ -309,7 +310,7 @@ details.ev-box .ev-body{padding:4px 12px 12px}
         <div class="card-body"><div class="tbl-wrap" id="tFit"></div><div class="note">The chance that a new client like this reaches 5+ seats in a year, 10+ in two years, or adds a second department in a year, from past Cloudstaff clients in the same industry (all countries). The seat scores also use company size: past clients of the same employee band (their researched headcount today, minus their Cloudstaff seats) against the lead\'s Apollo headcount. Size made no difference to the second-department score, so that one is by industry only. Bands are relative: High = top third of past new clients.</div></div></div>
       <div class="card"><div class="card-head"><h3>Market trend (context only)</h3><span>News Scraper segment mode · not in the score</span></div>
         <div class="card-body"><div class="tbl-wrap" id="tTrend"></div><div class="note">How UK news for each sector leans, from News Scraper segment mode: 0.5 is neutral, above means more growth, labour-shortage and offshoring stories. Context only, not in the score: tiers rank within each list, where every lead shares the same trend, so it could not change anyone\'s rank.</div></div></div>
-      <div class="card"><div class="card-head"><h3>Leads by industry</h3><span>Apollo industry → Cloudstaff industry group</span></div><div class="card-body"><div class="tbl-wrap" id="tInd"></div><div class="note">Target industry is decided by activity codes (Apollo US SIC / NAICS and the Companies House UK SIC), with Apollo's one-word industry only as a fallback: e.g. Coxbench Hall Residential Care Home is "individual &amp; family services" in Apollo but SIC 8052 (nursing care). Companies whose codes show another trade (furniture, building, staffing, design) are outside the target: they are tiered, and the company panel says to check that the industry matches.</div></div></div>
+      <div class="card"><div class="card-head"><h3>Leads by industry</h3><span id="indCardSub">Source industry → Cloudstaff industry group</span></div><div class="card-body"><div class="tbl-wrap" id="tInd"></div><div class="note">Target industry is decided by activity codes (US SIC / NAICS and Companies House UK SIC), with the source list's industry label as fallback. Companies whose codes show another trade are outside the target: they are tiered, and the company panel says to check that the industry matches.</div></div></div>
     </section>
 
     <!-- ================= Industry trends (every UK company; separate from the leads) ================= -->
@@ -360,7 +361,7 @@ details.ev-box .ev-body{padding:4px 12px 12px}
 
     <!-- ================= QA ================= -->
     <section class="page" id="p-qa">
-      <div class="card"><div class="card-head"><h3>Reconciliation</h3><span>Apollo rows to graded leads</span></div><div class="card-body"><div class="tbl-wrap" id="tQa"></div></div></div>
+      <div class="card"><div class="card-head"><h3>Reconciliation</h3><span id="qaCardSub">Source rows to graded leads</span></div><div class="card-body"><div class="tbl-wrap" id="tQa"></div></div></div>
       <div class="card"><div class="card-head"><h3>Inputs used in this run</h3><span>files and versions</span></div><div class="card-body"><div class="tbl-wrap" id="tInputs"></div></div></div>
     </section>
   </main>
@@ -500,6 +501,30 @@ const gradeHtml = g => `<span class="grade ${g === 'Tier 1' ? 'g-t1' : g === 'Ti
 const dmy = s => s ? new Date(s).toLocaleDateString('en-AU', {day: 'numeric', month: 'short', year: 'numeric'}) : '–';
 const count = (rows, fn, keys) => keys.map(k => rows.filter(r => fn(r) === k).length);
 
+const IS_APOLLO = (M.source_format || 'apollo') === 'apollo';
+const SRC_LBL = M.source_label || (IS_APOLLO ? 'Apollo' : 'Source list');
+const HAS_FUND = M.has_apollo_funding !== undefined ? !!M.has_apollo_funding : R.some(r => r.apollo_latest_funding);
+const HAS_CQC = M.has_cqc !== undefined ? !!M.has_cqc : R.some(r => r.cqc_locations);
+const HAS_REPD = M.has_repd !== undefined ? !!M.has_repd : R.some(r => r.repd_projects);
+const HAS_TECH = M.has_web_tech !== undefined ? !!M.has_web_tech : R.some(r => r.web_tech);
+const HAS_BUYER = R.some(r => r.buyer_fit);
+if (!IS_APOLLO) {
+  $('lblListTxt').textContent = 'Market / list';
+  $('lblListSrc').textContent = `(${SRC_LBL})`;
+  $('lblSubSrc').textContent = '(roles, else codes)';
+  $('lblTargetSrc').textContent = `(codes, then ${SRC_LBL})`;
+  $('gradeChartTitle').textContent = 'Grade by market';
+  $('indCardSub').textContent = `${SRC_LBL} industry → Cloudstaff industry group`;
+  $('qaCardSub').textContent = `${SRC_LBL} rows to graded leads`;
+}
+if (!HAS_FUND) {
+  $('lblApollo').style.display = 'none';
+  $('cardFund').style.display = 'none';
+  $('apolloLegend').innerHTML = 'The <span class="badge b-ok">Buyer fit</span> column separates agile owner-managed mid-market buyers from enterprise/listed groups, micro practices, and dormant shell SPVs.';
+}
+if (!HAS_BUYER) $('lblBuyer').style.display = 'none';
+if (IS_APOLLO) $('contactsChartNote').textContent = 'All emails in these exports are marked Verified by Apollo (ZeroBounce). Decision-makers = owner, founder, C-suite, partner, VP or director.';
+
 // ---- filters
 function fillSelect(id, values, labels) { $(id).innerHTML = values.map((v, i) => `<option value="${esc(v)}">${esc(labels ? labels[i] : v)}</option>`).join(''); }
 fillSelect('fList', ['All', ...LISTS], ['All lists', ...LISTS]);
@@ -508,6 +533,11 @@ const SERVICES = uniq(R.flatMap(r => (r.service_lines || '').split('; ').filter(
 fillSelect('fService', ['All', ...SERVICES], ['All service lines', ...SERVICES]);
 const SUBS = uniq(R.flatMap(r => (r.sub_sectors || '').split('; ').filter(Boolean)));
 fillSelect('fSub', ['All', ...SUBS], ['All sub-sectors', ...SUBS]);
+const BUYER_ORDER = ['Mid-market target', 'Group / investor-backed', 'Enterprise / listed', 'Micro / sole practitioner', 'Dormant / shell', 'Unknown'];
+const BUYER_BADGE = {'Mid-market target': 'b-ok', 'Group / investor-backed': 'b-blue', 'Enterprise / listed': 'b-purple', 'Micro / sole practitioner': 'b-warn', 'Dormant / shell': 'b-pink', 'Unknown': 'b-no'};
+const BUYERS = BUYER_ORDER.filter(b => R.some(r => r.buyer_fit === b));
+fillSelect('fBuyer', ['All', ...BUYERS], ['All buyer fits', ...BUYERS.map(b => `${b} (${fmt(R.filter(r => r.buyer_fit === b).length)})`)]);
+const buyerHtml = r => r.buyer_fit ? `<span class="badge ${BUYER_BADGE[r.buyer_fit] || 'b-no'}" title="${esc(r.buyer_fit_why || '')}">${esc(r.buyer_fit)}</span>` : '–';
 const OWN_ORDER = ['Owner-managed', 'Owner-managed group', 'Part of a corporate group', 'Investor-backed', 'Charity / not-for-profit', 'Public body', 'Unknown', 'Not checked'];
 const OWN_BADGE = {'Owner-managed': 'b-ok', 'Owner-managed group': 'b-blue', 'Part of a corporate group': 'b-no', 'Investor-backed': 'b-warn', 'Charity / not-for-profit': 'b-purple', 'Public body': 'b-no', 'Unknown': 'b-no', 'Not checked': 'b-no'};
 const OWN_PRIVATE = ['Owner-managed', 'Owner-managed group'];
@@ -535,36 +565,43 @@ const ownHtml = (r, check = true) => `<span class="badge ${OWN_BADGE[r.ownership
   + (r.ownership_route ? ` <span class="note">${esc(ROUTE[r.ownership_route])}</span>` : '')
   + (check && r.ownership_check ? ' <span class="badge b-pink" title="' + esc(r.ownership_check) + '">check</span>' : '');
 // "Has these signals": present on the lead (scored or not). Only the strongest event scores; hiring and fit score too.
-const SIGNALS = [
-  ['multi', '2+ separate events', 'two or more distinct events in 6 months: they add up in the score'],
-  ['news', 'News event', 'news search, own site or hand-labelled'],
-  ['cqc', 'CQC register event', 'care home taken over, opened, or new manager (CQC, England)'],
-  ['contract', 'Public contract', 'award notice on Find a Tender (UK government)'],
-  ['hiring', 'Hiring roles we fill', 'posted in the last 30 days (scored)'],
-  ['parent', 'Parent company event', 'half strength'],
-  ['competitor', 'Competitor client', "named in candidates' CVs (scored)"],
-  ['fit', 'Fit above usual', 'Client Propensity, 1.5x the usual rate'],
-  ['filing', 'Companies House change', 'new registration, name change; no points'],
-  ['owner', 'Owner is an Apollo contact', 'a person named as owner in the Companies House register is one of its Apollo contacts (matched on first + last name)'],
-  ['director', 'Director is an Apollo contact', 'a current officer (director, secretary or LLP member) on the Companies House officers list is one of its Apollo contacts (matched on first + last name)'],
-  ['needs_review', 'Event needs review', 'an event in the company panel is marked Needs review: the news classifier was unsure (medium or low confidence), a CQC or contract match was made on the name only, or Claude labelled it and no person has checked it'],
-  ['review', 'Match needs review', 'CQC or a contract matched on a name only: confirm or reject in register_match_reviews.csv'],
+const ALL_SIGNALS = [
+  ['multi', '2+ separate events', 'two or more distinct events in 6 months: they add up in the score', true],
+  ['news', 'News event', 'news search, own site or hand-labelled', true],
+  ['cqc', 'CQC register event', 'care home taken over, opened, or new manager (CQC, England)', HAS_CQC],
+  ['repd', 'UK REPD milestone', 'renewable energy project planning approval or construction milestone (GOV.UK REPD)', HAS_REPD],
+  ['contract', 'Public contract', 'award notice on Find a Tender (UK government)', true],
+  ['hiring', 'Hiring roles we fill', 'posted in the last 30 days (scored)', true],
+  ['new_director', 'New director (180d)', 'new director or LLP member appointed on Companies House in the last 6 months', R.some(r => (r.signals || []).includes('new_director'))],
+  ['web_tech', 'Cloud accounting software', 'Xero, QuickBooks, Sage, Dext, IRIS or similar detected on the website', HAS_TECH],
+  ['midmarket', 'Mid-market target', 'owner-managed or active small/medium entity (not micro, listed or dormant)', HAS_BUYER && !IS_APOLLO],
+  ['dormant', 'Dormant CH accounts', 'Companies House accounts marked dormant (shell / inactive SPV)', R.some(r => (r.signals || []).includes('dormant'))],
+  ['parent', 'Parent company event', 'half strength', R.some(r => (r.signals || []).includes('parent')) || IS_APOLLO],
+  ['competitor', 'Competitor client', "named in candidates' CVs (scored)", true],
+  ['fit', 'Fit above usual', 'Client Propensity, 1.5x the usual rate', true],
+  ['filing', 'Companies House change', 'new registration, name change; no points', true],
+  ['owner', `Owner is ${IS_APOLLO ? 'an Apollo' : 'a ' + SRC_LBL} contact`, `a person named as owner in the Companies House register is one of its ${SRC_LBL} contacts (matched on first + last name)`, true],
+  ['director', `Director is ${IS_APOLLO ? 'an Apollo' : 'a ' + SRC_LBL} contact`, `a current officer (director, secretary or LLP member) on the Companies House officers list is one of its ${SRC_LBL} contacts (matched on first + last name)`, true],
+  ['needs_review', 'Event needs review', 'an event in the company panel is marked Needs review: medium/low news confidence, name-only register match, or unreviewed manual event', true],
+  ['review', 'Match needs review', 'CQC, REPD or a contract matched on a name only: confirm or reject in register_match_reviews.csv', true],
 ];
+const SIGNALS = ALL_SIGNALS.filter(s => s[3]);
 $('fSigs').innerHTML = SIGNALS.map(([k, t, d]) => `<label title="${esc(d)}"><input type="checkbox" value="${k}">${esc(t)} <span class="cnt">(${fmt(R.filter(r => (r.signals || []).includes(k)).length)})</span></label>`).join('');
 $('fSigs').querySelectorAll('input').forEach(i => i.onchange = () => render());
 const sigsTicked = () => [...$('fSigs').querySelectorAll('input:checked')].map(i => i.value);
 const sigOk = (r, ks, mode) => !ks.length || (mode === 'all' ? ks.every(k => (r.signals || []).includes(k)) : ks.some(k => (r.signals || []).includes(k)));
-const filt = () => ({sigs: sigsTicked(), sigMode: $('fSigMode').value, list: $('fList').value, grade: $('fGrade').value, act: $('fAct').value, target: $('fTarget').value, hire: $('fHire').value, service: $('fService').value, sub: $('fSub').value, apollo: $('fApollo').value, own: $('fOwn').value});
+const filt = () => ({sigs: sigsTicked(), sigMode: $('fSigMode').value, list: $('fList').value, grade: $('fGrade').value, act: $('fAct').value, target: $('fTarget').value, hire: $('fHire').value, service: $('fService').value, sub: $('fSub').value, apollo: $('fApollo').value, own: $('fOwn').value, buyer: $('fBuyer').value});
 const apolloOk = (r, a) => a === 'All' || (a === 'any' ? !!r.apollo_latest_funding
   : a === 'news only' ? !r.apollo_latest_funding && ['Funding round', 'PE buyout', 'M&A'].includes(r.news_signal) : r.apollo_vs_news === a);
 const hireOk = (r, h) => h === 'All' || (h === 'new' ? r.jobs_new_30d > 0 : h === 'open' ? HIRE_BANDS.includes(r.hiring_band) : h === 'none' ? r.hiring_band === 'none open' : r.hiring_band === 'unknown');
 const applyFilt = f => R.filter(r => (f.list === 'All' || r.lead_list === f.list) && (f.grade === 'All' || r.grade === f.grade) && hireOk(r, f.hire)
   && (f.service === 'All' || (r.service_lines || '').split('; ').includes(f.service)) && apolloOk(r, f.apollo)
   && (f.sub === 'All' || (r.sub_sectors || '').split('; ').includes(f.sub)) && sigOk(r, f.sigs, f.sigMode) && ownOk(r, f.own)
+  && (f.buyer === 'All' || r.buyer_fit === f.buyer)
   && (f.act === 'All' || r.act_now) && (f.target === 'All' || (f.target === 'on' ? r.on_target === true : r.on_target === false)));
 const filtText = f => [f.list === 'All' ? 'all lists' : f.list, f.grade === 'All' ? 'all grades' : f.grade, f.act === 'All' ? '' : 'Act now only',
   f.target === 'All' ? '' : f.target === 'on' ? 'target industry' : 'other industries',
-  f.hire === 'All' ? '' : $('fHire').selectedOptions[0].text.toLowerCase(), f.service === 'All' ? '' : f.service, f.sub === 'All' ? '' : f.sub, f.sigs.length ? `has ${f.sigs.length > 1 ? (f.sigMode === 'all' ? 'all of: ' : 'any of: ') : ''}${f.sigs.map(k => SIGNALS.find(s => s[0] === k)[1].toLowerCase()).join(', ')}` : '', f.apollo === 'All' ? '' : 'Apollo: ' + $('fApollo').selectedOptions[0].text.toLowerCase(), f.own === 'All' ? '' : 'ownership: ' + $('fOwn').selectedOptions[0].text.replace(/ \(\d+\)$/, '').trim().toLowerCase()].filter(Boolean).join(' · ');
+  f.hire === 'All' ? '' : $('fHire').selectedOptions[0].text.toLowerCase(), f.service === 'All' ? '' : f.service, f.sub === 'All' ? '' : f.sub, f.sigs.length ? `has ${f.sigs.length > 1 ? (f.sigMode === 'all' ? 'all of: ' : 'any of: ') : ''}${f.sigs.map(k => (SIGNALS.find(s => s[0] === k) || [k, k])[1].toLowerCase()).join(', ')}` : '', f.apollo === 'All' ? '' : 'Apollo: ' + $('fApollo').selectedOptions[0].text.toLowerCase(), f.own === 'All' ? '' : 'ownership: ' + $('fOwn').selectedOptions[0].text.replace(/ \(\d+\)$/, '').trim().toLowerCase(), f.buyer === 'All' ? '' : 'buyer fit: ' + f.buyer.toLowerCase()].filter(Boolean).join(' · ');
 
 // ---- pages
 const TITLES = {leads: 'Graded leads', overview: 'Grades overview', gathered: 'Data gathered', fit: 'Fit and market', trends: 'Industry trends', method: 'How grading works', qa: 'QA and data checks'};
@@ -587,14 +624,17 @@ function render() {
 }
 
 // ---------------- Graded leads
+const sizeSub = r => r.employee_count ? `${r.employee_count} staff` : (r.employee_band ? `${r.employee_band} (${r.size_source === 'Companies House accounts' ? 'CH est.' : 'est.'})` : '');
 const LEAD_COLS = [
   {k: 'grade', label: 'Grade', f: v => gradeHtml(v)},
   {k: 'priority_score', label: 'Score', n: 1, f: v => v === null ? '–' : fmt(v)},
-  {k: 'company_name', label: 'Company', f: (v, r) => `<b>${esc(v)}</b><br><span class="note">${esc([r.city, r.employee_count ? r.employee_count + ' staff' : '', r.lead_list].filter(Boolean).join(' · '))}</span>`},
+  {k: 'company_name', label: 'Company', f: (v, r) => `<b>${esc(v)}</b><br><span class="note">${esc([r.city, sizeSub(r), r.sub_sectors || r.lead_list].filter(Boolean).join(' · '))}</span>`},
   {k: 'ownership', label: '<span title="Who controls the company (Companies House). Owner-managed = the BDM target. Hover a badge for the evidence">Ownership <i class="fa-regular fa-circle-question"></i></span>', f: (v, r) => ownHtml(r, false) + (r.top_owner && r.ownership !== 'Owner-managed' ? `<br><span class="note">${esc(r.top_owner)}</span>` : '')},
-  {k: 'chips', label: '<span title="Events (news, CQC, public contracts, parent company) and other signals: hiring, fit, competitor client, Companies House changes. Checks and events that need review are in the company panel, which lists every relevant event">Events &amp; signals <i class="fa-regular fa-circle-question"></i></span>', f: v => chipHtml(listChips(v))},
-  {k: 'apollo_chips', label: '<span title="From the Apollo export: its Latest Funding label (undated, compared with the news), and its parent company. An owner or director who is an Apollo contact shows as a badge in Best contact">Apollo <i class="fa-regular fa-circle-question"></i></span>', f: v => (v || []).length ? chipHtml(v) : '–'},
-  {k: 'best_contact', label: 'Best contact', f: (v, r) => v ? `${esc(v)}${r.owner_contacts && r.owner_contacts.split('; ').includes(v) && r.best_owner_role ? ' ' + roleBadge(r.best_owner_role) : ''}${r.officer_contacts && r.officer_contacts.split('; ').includes(v) && r.best_officer_role ? newBadge(r.best_officer_appointed) + ' ' + officerBadge(r.best_officer_role) : ''}<br><span class="note">${esc(r.best_title || '')}${r.n_contacts > 1 ? ` · +${r.n_contacts - 1} more` : ''}</span>` : '–'},
+  {k: 'chips', label: '<span title="Events (news, registers, public contracts, parent company) and other signals: hiring, fit, competitor client, Companies House changes. Checks and events that need review are in the company panel">Events &amp; signals <i class="fa-regular fa-circle-question"></i></span>', f: v => chipHtml(listChips(v))},
+  ...(HAS_FUND
+    ? [{k: 'apollo_chips', label: '<span title="From the Apollo export: its Latest Funding label (undated, compared with the news), and its parent company. An owner or director who is an Apollo contact shows as a badge in Best contact">Apollo <i class="fa-regular fa-circle-question"></i></span>', f: v => (v || []).length ? chipHtml(v) : '–'}]
+    : [{k: 'buyer_fit', label: '<span title="Mid-market buyer-fit indicator separating agile owner-managed mid-market firms from listed conglomerates, micro practices, and dormant SPVs">Buyer fit <i class="fa-regular fa-circle-question"></i></span>', f: (v, r) => buyerHtml(r) + (r.buyer_fit_why ? `<br><span class="note">${esc(r.buyer_fit_why)}</span>` : '')}]),
+  {k: 'best_contact', label: 'Best contact', f: (v, r) => v ? `${esc(v)}${r.owner_contacts && r.owner_contacts.split('; ').includes(v) && r.best_owner_role ? ' ' + roleBadge(r.best_owner_role) : ''}${r.officer_contacts && r.officer_contacts.split('; ').includes(v) && r.best_officer_role ? newBadge(r.best_officer_appointed) + ' ' + officerBadge(r.best_officer_role) : ''}<br><span class="note">${esc(r.best_title || '')}${r.company_phone ? ' · ' + esc(r.company_phone) : ''}${r.n_contacts > 1 ? ` · +${r.n_contacts - 1} more` : ''}</span>` : (r.company_phone ? `<span class="note"><i class="fa-solid fa-phone"></i> ${esc(r.company_phone)}</span>` : '–')},
 ];
 let sortKey = null, sortDir = -1, selected = null;
 const GRADE_ORDER = Object.fromEntries(GRADES.map((g, i) => [g, i]));
@@ -673,15 +713,17 @@ function showDetail(r, scroll = true) {
     .map(([k, p, m]) => `<span class="badge b-no">${k} ${fmt(p, 0)}/${m}</span>`).join(' ') + (r.act_now_bonus > 0 ? ` <span class="badge b-ok">act now +${fmt(r.act_now_bonus, 0)}</span>` : '') : '';
   const rev = v => '$' + (v >= 1e6 ? fmt(v / 1e6, 1) + 'M' : v >= 1e3 ? fmt(v / 1e3, 0) + 'K' : fmt(v));
   const facts = [r.website_domain ? link('https://' + r.website_domain, r.website_domain) : '', r.company_linkedin ? link(r.company_linkedin, 'LinkedIn') : '',
-    esc(r.city || ''), r.employee_count ? fmt(r.employee_count) + ' staff' : '',
-    r.annual_revenue ? `${rev(r.annual_revenue)} revenue <span class="note">(Apollo estimate)</span>` : ''].filter(Boolean).join(' · ');
+    esc(r.city || ''), r.company_phone ? `<i class="fa-solid fa-phone"></i> ${esc(r.company_phone)}` : '',
+    r.employee_count ? fmt(r.employee_count) + ' staff' : (r.employee_band ? `${esc(r.employee_band)} staff <span class="note">(${esc(r.size_source || 'estimated')})</span>` : ''),
+    r.annual_revenue ? `${rev(r.annual_revenue)} revenue <span class="note">(Apollo estimate)</span>` : '',
+    r.buyer_fit ? `${buyerHtml(r)} <span class="note">${esc(r.buyer_fit_why || '')}</span>` : ''].filter(Boolean).join(' · ');
   const sector = [esc(r.industry || 'Industry not mapped'), esc(r.sub_sectors || ''),
     r.on_target === false ? '<span class="badge b-pink">check that the industry matches the list</span>' : ''].filter(Boolean).join(' · ');
   const c0 = contacts[0];
   const mail = c => c.email ? `<a class="ext" href="mailto:${esc(c.email)}">${esc(c.email)}</a>${c.email_status && c.email_status !== 'Verified' ? ` <span class="badge b-warn">${esc(c.email_status)}</span>` : ''}` : '';
-  const main = c0 ? [`<b>${esc(c0.name)}</b>${newBadge(c0.officer_appointed)}${c0.owner_role ? ' ' + roleBadge(splitRole(c0.owner_role)[0]) : ''}${c0.officer_role ? ' ' + officerBadge(c0.officer_role) : ''}`, esc(c0.title || ''), mail(c0), c0.linkedin ? link(c0.linkedin, 'LinkedIn') : '']
+  const main = c0 ? [`<b>${esc(c0.name)}</b>${newBadge(c0.officer_appointed)}${c0.owner_role ? ' ' + roleBadge(splitRole(c0.owner_role)[0]) : ''}${c0.officer_role ? ' ' + officerBadge(c0.officer_role) : ''}`, esc(c0.title || ''), mail(c0), c0.phone ? esc(c0.phone) : '', c0.linkedin ? link(c0.linkedin, 'LinkedIn') : '']
       .filter(Boolean).join(' · ') + (contacts.length > 1 ? ` <span class="note">+${contacts.length - 1} more below</span>` : '')
-    : 'No contact in Apollo' + (toFind.length ? ` <span class="note">· owner to find: ${esc(toFind[0].name)}</span>` : '');
+    : `No contact in ${esc(SRC_LBL)}` + (toFind.length ? ` <span class="note">· owner to find: ${esc(toFind[0].name)}</span>` : '');
   const checks = (r.chips || []).filter(c => c[1] === 'warn');
   let h = `<div class="lead-head"><div class="lh-top">${gradeHtml(r.grade)}${scored ? ` <b class="lh-score">${fmt(r.priority_score)}</b><span class="note">/100</span> ${parts}` : ''}</div>`
     + (why ? `<div class="lh-why">${why}</div>` : '')
@@ -741,30 +783,33 @@ function showDetail(r, scroll = true) {
     const overall = / \(overall\)$/.test(r.likely_first_new_dept);
     pitch.push([`<b>Most likely first department:</b> ${esc(r.likely_first_new_dept.replace(/ \(overall\)$/, ''))}`, overall ? 'all past clients (too few in this industry)' : `past ${r.industry || ''} clients`]);
   }
-  for (const [t, k] of r.profile_chips || []) if (k === 'pitch' && !t.startsWith('Pitch (')) pitch.push([`<b>${esc(t)}</b>`, 'Apollo tech stack']);
+  for (const [t, k] of r.profile_chips || []) if (k === 'pitch' && !t.startsWith('Pitch (')) pitch.push([`<b>${esc(t)}</b>`, t.startsWith('Cloud software:') ? 'website tech scan' : 'Apollo tech stack']);
   if (r.roles_we_fill > 0) pitch.push([`<b>Hiring roles we fill:</b> ${esc(r.roles_we_fill_categories || fmt(r.roles_we_fill) + ' roles')}`, 'careers page']);
   const svc = (r.profile_chips || []).filter(c => c[1] === 'service').map(c => c[0]);
   if (svc.length) pitch.push([`<b>Service lines:</b> ${esc(svc.join(', '))}`, 'website']);
   if (r.cqc_locations) pitch.push([`<b>Care footprint:</b> ${fmt(r.cqc_locations)} location${r.cqc_locations > 1 ? 's' : ''}${r.cqc_care_homes ? ` (${fmt(r.cqc_care_homes)} care homes, ${fmt(r.cqc_beds)} beds)` : ''}${r.cqc_homecare_locations ? ` (${fmt(r.cqc_homecare_locations)} home-care offices)` : ''}${r.cqc_local_authorities ? ' across ' + esc(r.cqc_local_authorities.split('; ').join(', ')) : ''}${r.cqc_ratings ? ' · rated ' + esc(r.cqc_ratings) : ''}`, 'CQC']);
-  for (const [t, k] of r.profile_chips || []) if (k === 'info' && !/^(Sub-sector|CQC):/.test(t)) pitch.push([esc(t), 'profile']);
+  if (r.repd_projects) pitch.push([`<b>Renewable project portfolio:</b> ${fmt(r.repd_projects)} active project${r.repd_projects > 1 ? 's' : ''}${r.repd_mw ? ` (${fmt(r.repd_mw, 1)} MW)` : ''}${r.repd_techs ? ' · ' + esc(r.repd_techs) : ''}${r.repd_statuses ? ' · ' + esc(r.repd_statuses) : ''}`, 'UK REPD']);
+  for (const [t, k] of r.profile_chips || []) if (k === 'info' && !/^(Sub-sector|CQC|REPD):/.test(t)) pitch.push([esc(t), 'profile']);
   h += '<h4>Pitch angles</h4>' + (pitch.length ? `<ul class="lines">${pitch.map(([t, s]) => `<li>${t}${src(s)}</li>`).join('')}</ul>`
     + (pitch.some(p => p[1] === 'sub-sector default') ? '<div class="note" style="margin-top:4px">Sub-sector defaults are a first draft for BDM Marketing to correct.</div>' : '')
     : '<div class="note">No pitch hints for this company yet.</div>');
 
-  // ---- 5. who to talk to: ownership in one line, then one table of people (Apollo contacts and named owners not in Apollo)
+  // ---- 5. who to talk to: ownership in one line, then one table of people
   const ownBits = [ownHtml(r)];
   if (r.top_owner && r.ownership !== 'Owner-managed') ownBits.push('ultimate owner ' + esc(r.top_owner) + (r.group_companies > 1 ? ` (controls ${r.group_companies >= 2000 ? '2,000+' : fmt(r.group_companies)} companies)` : ''));
-  if (r.parent_company) ownBits.push(`${APOLLO_ICON} Apollo parent: ${esc(r.parent_company)}`);
+  if (r.parent_company) ownBits.push(`${APOLLO_ICON} ${esc(SRC_LBL)} parent: ${esc(r.parent_company)}`);
   if (r.charity_number) ownBits.push(link('https://register-of-charities.charitycommission.gov.uk/charity-search/-/charity-details/' + r.charity_number, 'registered charity ' + r.charity_number));
   if (r.ownership_number) ownBits.push(link(pscUrl(r.ownership_number), 'owners on Companies House'), link(chUrl(r.ownership_number) + '/officers', 'directors'));
-  const toFindNote = OWN_PRIVATE.includes(r.ownership) ? 'not in Apollo: on the owners-to-find list' : 'not in Apollo';
-  h += `<h4>Who to talk to (${fmt(contacts.length)} in Apollo${toFind.length ? `, ${fmt(toFind.length)} owner${toFind.length > 1 ? 's' : ''} not in Apollo` : ''}${offFind.length ? `, ${fmt(offFind.length)} director${offFind.length > 1 ? 's' : ''} not in Apollo` : ''})</h4>`
+  const toFindNote = OWN_PRIVATE.includes(r.ownership) ? `not in ${SRC_LBL}: on the owners-to-find list` : `not in ${SRC_LBL}`;
+  h += `<h4>Who to talk to (${fmt(contacts.length)} in ${esc(SRC_LBL)}${toFind.length ? `, ${fmt(toFind.length)} owner${toFind.length > 1 ? 's' : ''} not in ${esc(SRC_LBL)}` : ''}${offFind.length ? `, ${fmt(offFind.length)} director${offFind.length > 1 ? 's' : ''} not in ${esc(SRC_LBL)}` : ''})</h4>`
     + `<div style="margin-bottom:8px">${ownBits.join(' · ')}</div>`;
-  if (contacts.length || toFind.length || offFind.length) h += '<div class="tbl-wrap"><table><thead><tr><th>Person</th><th>Role</th><th>Stake</th><th>Email</th><th>LinkedIn</th></tr></thead><tbody>'
+  const hasPhone = contacts.some(c => c.phone) || !!r.company_phone;
+  if (contacts.length || toFind.length || offFind.length) h += `<div class="tbl-wrap"><table><thead><tr><th>Person</th><th>Role</th><th>Stake</th><th>${hasPhone && !IS_APOLLO ? 'Phone / Email' : 'Email'}</th><th>LinkedIn</th></tr></thead><tbody>`
     + contacts.map(c => { const [role, band] = splitRole(c.owner_role);
-      return `<tr><td>${c.owner_role ? '<b>' + esc(c.name) + '</b>' : esc(c.name)}${newBadge(c.officer_appointed)}</td><td>${esc(c.title || c.seniority || '–')}${c.owner_role ? ' ' + roleBadge(role) : ''}${c.officer_role ? ' ' + officerBadge(c.officer_role) : ''}</td><td>${c.owner_role ? stakeHtml(band) : '–'}</td><td>${mail(c) || '–'}</td><td>${link(c.linkedin, 'profile')}</td></tr>`; }).join('')
-    + toFind.map(x => `<tr><td>${esc(x.name)}${newBadge(x.appointed)}${x.via && x.via !== 'direct' ? `<br><span class="note">through ${esc(x.via)}</span>` : ''}</td><td>${roleBadge(x.role)}${x.officer ? ' ' + officerBadge(x.officer) : ''}</td><td>${stakeHtml(x.band)}</td><td colspan="2" class="note">${toFindNote}</td></tr>`).join('')
-    + offFind.map(x => `<tr><td>${esc(x.name)}${newBadge(x.appointed)}${x.appointed ? `<br><span class="note">since ${dmy(x.appointed)}</span>` : ''}</td><td>${officerBadge(x.role)}</td><td>–</td><td colspan="2" class="note">not in Apollo · owns no 25%+ stake</td></tr>`).join('')
+      const reach = [c.phone ? esc(c.phone) : '', mail(c)].filter(Boolean).join(' · ') || '–';
+      return `<tr><td>${c.owner_role ? '<b>' + esc(c.name) + '</b>' : esc(c.name)}${newBadge(c.officer_appointed)}</td><td>${esc(c.title || c.seniority || '–')}${c.owner_role ? ' ' + roleBadge(role) : ''}${c.officer_role ? ' ' + officerBadge(c.officer_role) : ''}</td><td>${c.owner_role ? stakeHtml(band) : '–'}</td><td>${reach}</td><td>${link(c.linkedin, 'profile')}</td></tr>`; }).join('')
+    + toFind.map(x => `<tr><td>${esc(x.name)}${newBadge(x.appointed)}${x.via && x.via !== 'direct' ? `<br><span class="note">through ${esc(x.via)}</span>` : ''}</td><td>${roleBadge(x.role)}${x.officer ? ' ' + officerBadge(x.officer) : ''}</td><td>${stakeHtml(x.band)}</td><td colspan="2" class="note">${esc(toFindNote)}</td></tr>`).join('')
+    + offFind.map(x => `<tr><td>${esc(x.name)}${newBadge(x.appointed)}${x.appointed ? `<br><span class="note">since ${dmy(x.appointed)}</span>` : ''}</td><td>${officerBadge(x.role)}</td><td>–</td><td colspan="2" class="note">not in ${esc(SRC_LBL)} · owns no 25%+ stake</td></tr>`).join('')
     + '</tbody></table></div>';
 
   // ---- 6. evidence: the source records, closed until opened
@@ -801,6 +846,16 @@ function showDetail(r, scroll = true) {
         + r.cqc_list.slice(0, 25).map(l => `<tr><td>${link('https://www.cqc.org.uk/location/' + l.location_id, l.location_name)}<br><span class="note">${esc(l.city || '')}</span></td><td class="n">${day(l.registered_on)}</td><td class="n">${esc(l.beds && l.beds !== '0' ? l.beds : '–')}</td><td>${esc(l.rating || 'not rated yet')}${l.rating_published ? `<br><span class="note">${day(l.rating_published)}</span>` : ''}</td><td class="note">${esc(l.service_types || '')}</td></tr>`).join('')
         + '</tbody></table></div>' + (r.cqc_list.length > 25 ? `<div class="note">and ${r.cqc_list.length - 25} more</div>` : '') : ''));
   }
+  if (r.repd_match) {
+    const needsR = r.repd_match === 'name';
+    h += box('repd', 'UK Renewable Energy Planning Database (REPD)', `${fmt(r.repd_projects)} project${r.repd_projects > 1 ? 's' : ''}${r.repd_mw ? ' · ' + fmt(r.repd_mw, 1) + ' MW' : ''}${needsR ? ' · <span class="badge b-pink">match needs review</span>' : ''}`, kv([
+      ['Matched by', esc(r.repd_match) + (needsR ? ' <span class="badge b-pink">needs review</span>' : '')],
+      ['Matched operator name(s)', esc(r.repd_operators || '')],
+      ['Active projects / MW', `${fmt(r.repd_projects)} projects · ${r.repd_mw ? fmt(r.repd_mw, 1) + ' MW' : '–'}`],
+      ['Technologies', esc(r.repd_techs || '')],
+      ['Pipeline statuses', esc(r.repd_statuses || '')],
+    ]));
+  }
   if ((r.contracts || []).length)
     h += box('con', 'Public contracts won (Find a Tender)', fmt(r.contracts.length), '<div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Buyer</th><th>Contract</th><th class="n">Value</th><th>Matched by</th></tr></thead><tbody>'
       + r.contracts.map(c => `<tr><td class="n">${day(c.date)}</td><td>${esc(c.buyer)}</td><td>${link(c.url, c.headline.replace(/^Won /, ''))}<br><span class="note">${esc(c.cpv_desc || '')}</span></td><td class="n">${c.value ? fmt(+c.value) + ' ' + esc(c.currency || '') : '–'}</td><td class="note">${esc(c.match)}${c.supplier_name ? ': ' + esc(c.supplier_name) : ''}${c.match === 'name' ? ' <span class="badge b-pink">needs review</span>' : ''}</td></tr>`).join('') + '</tbody></table></div>');
@@ -820,10 +875,11 @@ function showDetail(r, scroll = true) {
       + r.event_list.map(e => `<tr><td>${esc(e.type)}</td><td class="n">${day(e.date)}${e.last !== e.date ? ' – ' + day(e.last) : ''}</td><td class="n">${fmt(e.reports)}</td><td>${esc(e.sources)}</td><td class="n">${e.value > 0 ? fmt(e.value, 2) : '<span class="note">0 (over 180 days)</span>'}</td><td class="note">${e.url ? link(e.url, e.title) : esc(e.title)}${(e.homes || []).length ? '<br>CQC pages: ' + e.homes.map(x => link(x.url, x.name + (x.city ? ' (' + x.city + ')' : ''))).join(' · ') : ''}</td></tr>`).join('')
       + `</tbody></table></div><div class="note">Combined news value: ${r.news_compound === null || r.news_compound === undefined ? '–' : fmt(r.news_compound, 2)} of 1</div>`);
   h += box('ind', 'Industry and activity codes', esc(r.industry_raw || ''), kv([
-    ['Apollo industry', esc(r.industry_raw || '')], ['Industry group', esc(r.industry || 'unmapped')],
+    [`${SRC_LBL} industry`, esc(r.industry_raw || '')], ['Industry group', esc(r.industry || 'unmapped')],
     ['Sub-sector', esc(r.sub_sectors ? r.sub_sectors + ' (from ' + r.sub_sector_basis + ')' : '')],
+    ['Source notes', esc(r.source_notes || '')],
     ['Target industry?', `${r.on_target === false ? 'no' : r.on_target ? 'yes' : '–'}${r.fit_basis ? ' · ' + esc(r.fit_basis) : ''}`],
-    ['Activity codes (Apollo: US SIC, NAICS)', esc([r.sic_us ? 'SIC ' + r.sic_us : '', r.naics ? 'NAICS ' + r.naics : ''].filter(Boolean).join(' · '))],
+    ['Activity codes (US SIC, NAICS)', esc([r.sic_us ? 'SIC ' + r.sic_us : '', r.naics ? 'NAICS ' + r.naics : ''].filter(Boolean).join(' · '))],
     ['SIC (Companies House, UK 2007)', esc(r.uk_sic || '')]]));
   $('detailBody').innerHTML = h;
   $('detailBody').querySelectorAll('details.ev-box').forEach(d => d.ontoggle = () => d.open ? openBoxes.add(d.dataset.k) : openBoxes.delete(d.dataset.k));
@@ -831,13 +887,13 @@ function showDetail(r, scroll = true) {
 }
 $('listSearch').oninput = () => render();
 $('topSearch').oninput = () => { if (page !== 'leads') go('leads'); else render(); };
-const CSV_COLS = ['grade', 'priority_score', 'company_name', 'lead_list', 'city', 'employee_count', 'website_domain', 'industry', 'industry_raw',
+const CSV_COLS = ['grade', 'priority_score', 'company_name', 'lead_list', 'sub_sectors', 'buyer_fit', 'buyer_fit_why', 'city', 'employee_count', 'employee_band', 'size_source', 'company_phone', 'website_domain', 'industry', 'industry_raw',
   'news_signal', 'news_signal_date', 'signal_confidence', 'news_headline', 'news_url', 'filing_signal', 'registered_status', 'company_number', 'jobs_status', 'open_roles',
-  'apollo_latest_funding', 'apollo_vs_news', 'event_detail', 'service_lines', 'roles_we_fill', 'roles_we_fill_categories', 'hiring_band', 'parent_company', 'act_now_triggers', 'best_contact', 'best_title', 'n_contacts'].map(k => ({k, label: k}));
+  'apollo_latest_funding', 'apollo_vs_news', 'event_detail', 'service_lines', 'web_tech', 'repd_projects', 'repd_mw', 'recent_director_appointments', 'roles_we_fill', 'roles_we_fill_categories', 'hiring_band', 'parent_company', 'act_now_triggers', 'best_contact', 'best_title', 'n_contacts'].map(k => ({k, label: k}));
 $('btnCsv').onclick = () => download('lead_grades.csv', leadRows(current).map(r => ({...r, events_and_signals: (r.chips || []).map(c => c[0]).join('; '), apollo: (r.apollo_chips || []).map(c => c[0]).join('; ')})),
   [...CSV_COLS, {k: 'events_and_signals', label: 'events_and_signals'}, {k: 'apollo', label: 'apollo'}, {k: 'events_to_review', label: 'events_to_review'}]);
 $('btnCsvC').onclick = () => download('lead_contacts.csv', leadRows(current).flatMap(r => (r.contacts || []).map(c => ({grade: r.grade, priority_score: r.priority_score, company_name: r.company_name, ...c}))),
-  ['grade', 'priority_score', 'company_name', 'name', 'title', 'seniority', 'email', 'email_status', 'linkedin'].map(k => ({k, label: k})));
+  ['grade', 'priority_score', 'company_name', 'name', 'title', 'seniority', 'phone', 'email', 'email_status', 'linkedin'].map(k => ({k, label: k})));
 
 // ---------------- Grades overview
 function rOverview(f, rows) {
@@ -868,16 +924,20 @@ function stacked(id, rows, keyFn, cats, colours, axis) {
 }
 function rGathered(f, rows) {
   const I = M.info.readout;
-  $('gatherInfo').innerHTML = `<i class="fa-solid fa-circle-info"></i> Collected by News Scraper (<span class="mono">News Scraper/apollo_emea</span>) for ${fmt(I.companies)} companies from ${I.apollo_files.length} Apollo export file(s). News looks back 6 months, or 12 months for companies with an Apollo funding label so the news can date it. Charts follow the filters.`;
+  $('gatherInfo').innerHTML = `<i class="fa-solid fa-circle-info"></i> Collected by <span class="mono">cloudstaff_dev.signals</span> for ${fmt(I.companies)} companies from ${I.apollo_files.length} ${esc(SRC_LBL)} file(s). Charts follow the filters.`;
   const checked = rows.filter(r => ['found', 'checked, nothing found'].includes(r.news_status)).length;
   const ch = rows.filter(r => r.filings_status === 'found in Companies House').length;
   const jobsOk = rows.filter(r => r.jobs_status === 'ok').length;
+  const kpi4 = HAS_FUND
+    ? ['k-pink', 'fa-sack-dollar', 'Apollo funding in the news', `${fmt(rows.filter(r => r.apollo_vs_news === 'matches the news').length)} / ${fmt(rows.filter(r => r.apollo_latest_funding).length)}`,
+       `match the news · ${fmt(rows.filter(r => r.apollo_vs_news === 'news shows a different event').length)} differ · ${fmt(rows.filter(r => !r.apollo_latest_funding && ['Funding round', 'PE buyout', 'M&A'].includes(r.news_signal)).length)} deals in the news Apollo doesn't have`]
+    : ['k-purple', 'fa-bullseye', 'Mid-market targets', `${fmt(rows.filter(r => r.buyer_fit === 'Mid-market target').length)} / ${fmt(rows.length)}`,
+       `${fmt(rows.filter(r => r.repd_projects > 0).length)} matched in UK REPD · ${fmt(rows.filter(r => r.web_tech).length)} with cloud accounting software`];
   $('kpisGather').innerHTML = kpiTiles([
     ['k-blue', 'fa-newspaper', 'News checked', `${fmt(checked)} / ${fmt(rows.length)}`, `${fmt(rows.filter(r => r.news_status === 'found').length)} with at least one confirmed article`],
     ['k-teal', 'fa-landmark', 'In Companies House', `${fmt(ch)} / ${fmt(rows.length)}`, `${fmt(rows.filter(r => r.grade === 'Excluded: distressed').length)} distressed, excluded`],
     ['k-yellow', 'fa-briefcase', 'Careers page read', `${fmt(jobsOk)} / ${fmt(rows.length)}`, `${fmt(rows.filter(r => r.jobs_status === 'ok' && r.open_roles > 0).length)} with open roles`],
-    ['k-pink', 'fa-sack-dollar', 'Apollo funding in the news', `${fmt(rows.filter(r => r.apollo_vs_news === 'matches the news').length)} / ${fmt(rows.filter(r => r.apollo_latest_funding).length)}`,
-      `match the news · ${fmt(rows.filter(r => r.apollo_vs_news === 'news shows a different event').length)} differ · ${fmt(rows.filter(r => !r.apollo_latest_funding && ['Funding round', 'PE buyout', 'M&A'].includes(r.news_signal)).length)} deals in the news Apollo doesn't have`],
+    kpi4,
   ]);
   stacked('cNews', rows, r => r.news_status || 'not checked', ['found', 'checked, nothing found', 'not checked']);
   const evCats = [...EVENTS, 'Other / Unclassified', 'None'];
@@ -886,34 +946,39 @@ function rGathered(f, rows) {
   stacked('cJobs', rows, r => (r.jobs_status || 'not checked').split(':')[0], uniq(rows.map(r => (r.jobs_status || 'not checked').split(':')[0])));
   stacked('cHire', rows.filter(r => r.hiring_band !== 'unknown'), r => r.hiring_band, ['none open', ...HIRE_BANDS]);
   stacked('cOwn', rows, r => r.ownership || 'Not checked', OWN_ORDER.filter(o => rows.some(r => (r.ownership || 'Not checked') === o)));
-  const NUM_SRC = ['Companies House name match', 'CQC provider', 'website', 'none found'];
+  const NUM_SRC = ['Companies House name match', ...(HAS_CQC ? ['CQC provider'] : []), 'website', 'none found'];
   stacked('cOwnSrc', rows, r => r.ownership_number_source || 'none found', NUM_SRC);
   stacked('cHireRec',rows.filter(r => HIRE_BANDS.includes(r.hiring_band)), hireRecency, ['new roles in the last 30 days', 'newest in 31–90 days', 'newest over 90 days ago', 'no posting dates']);
-  const fr = rows.filter(r => r.apollo_latest_funding), ft = uniq(fr.map(r => r.apollo_latest_funding));
-  const AVN = [['matches the news', PALETTE[1]], ['news shows a different event', PALETTE[2]], ['not in the news', GREY]];
-  draw('cFund', {type: 'bar', data: {labels: ft, datasets: AVN.map(([k, c]) => ({label: k, backgroundColor: c, data: ft.map(t => fr.filter(r => r.apollo_latest_funding === t && r.apollo_vs_news === k).length)}))},
-    options: {indexAxis: 'y', scales: {x: {stacked: true, title: {display: true, text: 'Companies'}}, y: {stacked: true}}}});
+  if (HAS_FUND) {
+    const fr = rows.filter(r => r.apollo_latest_funding), ft = uniq(fr.map(r => r.apollo_latest_funding));
+    const AVN = [['matches the news', PALETTE[1]], ['news shows a different event', PALETTE[2]], ['not in the news', GREY]];
+    draw('cFund', {type: 'bar', data: {labels: ft, datasets: AVN.map(([k, c]) => ({label: k, backgroundColor: c, data: ft.map(t => fr.filter(r => r.apollo_latest_funding === t && r.apollo_vs_news === k).length)}))},
+      options: {indexAxis: 'y', scales: {x: {stacked: true, title: {display: true, text: 'Companies'}}, y: {stacked: true}}}});
+  }
   const people = rows.flatMap(r => (r.contacts || []).map(c => ({...c, lead_list: r.lead_list}))), sen = uniq(people.map(c => c.seniority || 'unknown'));
   const lists = uniq(rows.map(r => r.lead_list));
   draw('cContacts', {type: 'bar', data: {labels: sen, datasets: lists.map(l => ({label: l, backgroundColor: LIST_COLOUR[l], data: sen.map(s => people.filter(c => c.lead_list === l && (c.seniority || 'unknown') === s).length)}))},
     options: {indexAxis: 'y', scales: {x: {stacked: true, title: {display: true, text: 'People'}}, y: {stacked: true}}}});
   const n = rows.length, row = (src, ok, note) => ({src, ok, share: n ? ok / n : NaN, note});
   table($('tCoverage'), [{k: 'src', label: 'Source'}, {k: 'ok', label: 'Companies with a result', n: 1, f: v => fmt(v)}, {k: 'share', label: 'Share', n: 1, f: v => pct(v)}, {k: 'note', label: 'What it gives'}], [
-    row('Apollo export', n, 'Website, city, staff, industry, funding label, technologies, contacts'),
-    row('Company website card', rows.filter(r => r.website_profile && !/^(error|site unreachable)/.test(String(r.website_profile))).length, 'Legal and other names, keywords and city, used to confirm news matches'),
+    row(`${SRC_LBL} input`, n, IS_APOLLO ? 'Website, city, staff, industry, funding label, technologies, contacts' : 'Website, address/legal entity aliases, phone, senior contact, industry, Clients Overview roles'),
+    row('Company website card', rows.filter(r => r.website_profile && !/^(error|site unreachable)/.test(String(r.website_profile))).length, 'Legal and other names, keywords, cloud software and city'),
+    ...(HAS_TECH ? [row('  cloud accounting software detected', rows.filter(r => r.web_tech).length, 'Xero, QuickBooks, Sage, Dext, IRIS, FreeAgent, Karbon, TaxCalc')] : []),
     row('News search (Google News, Bing, own newsroom)', checked, 'Dated events: funding, PE, M&A, expansion, restructuring, leadership'),
     row('  with at least one confirmed article', rows.filter(r => r.news_status === 'found').length, ''),
-    row('Companies House (exact legal name)', ch, 'Status, incorporation, accounts, SIC, name changes'),
+    row('Companies House (exact legal name)', ch, 'Status, incorporation, accounts category (size proxy), SIC, name changes'),
     row('Gazette insolvency notices', ch, 'Administration, liquidation, winding-up notices (searched for every matched company)'),
-    row('CQC register (care, England)', rows.filter(r => r.cqc_match).length, 'Locations, beds, services, ratings; new and taken-over homes are dated events (by company number, website or exact name)'),
+    ...(HAS_CQC ? [row('CQC register (care, England)', rows.filter(r => r.cqc_match).length, 'Locations, beds, services, ratings; new and taken-over homes are dated events (by company number, website or exact name)')] : []),
+    ...(HAS_REPD ? [row('UK REPD (renewable planning database)', rows.filter(r => r.repd_match).length, 'Active solar/wind/BESS projects, MW capacity, and dated planning/construction milestones')] : []),
     row('Public contract awards (Find a Tender)', rows.filter(r => (r.contracts || []).length).length, 'Contract wins in the last year, by Companies House number or exact name'),
     row('Careers page / job feed read', jobsOk, 'Open roles; a hiring spike needs a second run 21+ days later'),
-    row('Client Propensity fit profile', rows.filter(r => r.fit_growth_band).length, 'How past clients in the same industry grew'),
-    row('Market trend (segment mode, context only)', rows.filter(r => r.market_trend !== null).length, 'Healthcare & Wellness UK and Technology UK tailwinds'),
+    row('Client Propensity fit profile', rows.filter(r => r.fit_growth_band).length, 'How past clients in the same industry and size band grew'),
+    row('Market trend (segment mode, context only)', rows.filter(r => r.market_trend !== null).length, 'UK sector news tailwinds'),
     row('MyStaff / HubSpot match', rows.filter(r => r.internal_match).length, 'Existing clients and known prospects (by website domain)'),
-    row('Ownership (Companies House PSC register)', rows.filter(r => !['Unknown', 'Not checked'].includes(r.ownership)).length, 'Who controls the company, up the chain of owning companies; Apollo parent and PE buyout news as cross-checks'),
+    row('Ownership (Companies House PSC register)', rows.filter(r => !['Unknown', 'Not checked'].includes(r.ownership)).length, 'Who controls the company, up the chain of owning companies; parent and PE buyout news as cross-checks'),
     row('  owner-managed (BDM target)', rows.filter(r => r.ownership === 'Owner-managed').length, ''),
-    row('Parent company named by Apollo',rows.filter(r => r.parent_name).length, 'Parent news searched too; its events show marked "Parent" and count at half strength when stronger than the lead\'s own'),
+    row('  mid-market buyer fit', rows.filter(r => r.buyer_fit === 'Mid-market target').length, 'Owner-managed or active small/medium entity (excludes micro, listed and dormant)'),
+    row(`Parent company named by ${SRC_LBL}`, rows.filter(r => r.parent_name).length, 'Parent news searched too; its events show marked "Parent" and count at half strength when stronger than the lead\'s own'),
     row('  with a relevant parent event', rows.filter(r => r.parent_signal).length, ''),
     row('Own-website posts only (no points)', rows.filter(r => (!r.news_signal || r.news_signal === 'None') && r.own_site_posts > 0).length, 'Companies whose only news is their own blog: shown, but no news points'),
   ]);
@@ -933,7 +998,7 @@ function rFit(f, rows) {
     const a = rows.filter(r => r.lead_list === l); return `${l}: ${fmt(a.filter(r => r.service_lines).length)} of ${fmt(a.length)} have at least one`; }).join(' · ')
     + '. Blank usually means the website could not be read, not that the company offers none. Use the Service line filter to target a list.';
   const pb = (p, b) => p === null || p === undefined ? '–' : `${pct(p)} <span class="badge ${b === 'High' ? 'b-ok' : b === 'Medium' ? 'b-blue' : 'b-no'}">${esc(b)}</span>`;
-  table($('tFit'), [{k: 'k', label: 'Industry group'}, {k: 'sz', label: 'Staff (Apollo)'}, {k: 'n', label: 'Leads', n: 1, f: v => fmt(v)}, {k: 'gp', label: '5+ seats in 1 year', n: 1, f: (v, r) => pb(v, r.gb)},
+  table($('tFit'), [{k: 'k', label: 'Industry group'}, {k: 'sz', label: IS_APOLLO ? 'Staff (Apollo)' : 'Size band (CH proxy)'}, {k: 'n', label: 'Leads', n: 1, f: v => fmt(v)}, {k: 'gp', label: '5+ seats in 1 year', n: 1, f: (v, r) => pb(v, r.gb)},
     {k: 'rp', label: '10+ seats in 2 years', n: 1, f: (v, r) => pb(v, r.rb)}, {k: 'bp', label: '2nd department in 1 year', n: 1, f: (v, r) => pb(v, r.bb)}], g);
   const tr = [...groupBy(rows, r => (r.industry || 'Unmapped') + '|' + (r.trend_basis || ''))].map(([k, a]) => ({ind: a[0].industry || 'Unmapped', basis: a[0].trend_basis, trend: a[0].market_trend, n: a.length})).sort((a, b) => b.n - a.n);
   table($('tTrend'), [{k: 'ind', label: 'Industry group'}, {k: 'n', label: 'Leads', n: 1, f: v => fmt(v)}, {k: 'trend', label: 'Trend (0–1)', n: 1, f: v => v === null || v === undefined ? '–' : fmt(v, 3)}, {k: 'basis', label: 'Based on'}], tr);
@@ -941,7 +1006,7 @@ function rFit(f, rows) {
     on: a.filter(r => r.on_target === true).length, off: a.filter(r => r.on_target === false).length,
     codes: a.filter(r => (r.fit_basis || '').startsWith('activity codes') && !(r.industry && r.list_target.includes(r.industry))).length}))
     .sort((a, b) => a.list.localeCompare(b.list) || b.n - a.n);
-  table($('tInd'), [{k: 'list', label: 'Apollo list'}, {k: 'raw', label: 'Apollo industry'}, {k: 'grp', label: 'Industry group'}, {k: 'n', label: 'Leads', n: 1, f: v => fmt(v)},
+  table($('tInd'), [{k: 'list', label: IS_APOLLO ? 'Apollo list' : 'Market'}, {k: 'raw', label: `${SRC_LBL} industry`}, {k: 'grp', label: 'Industry group'}, {k: 'n', label: 'Leads', n: 1, f: v => fmt(v)},
     {k: 'on', label: 'In target', n: 1, f: v => fmt(v)}, {k: 'off', label: 'Outside target (check it matches)', n: 1, f: v => v ? `<span class="badge b-pink">${fmt(v)}</span>` : '0'},
     {k: 'codes', label: 'Rescued by activity codes', n: 1, f: v => v ? `<span class="badge b-ok">${fmt(v)}</span>` : '–'}], ind);
 }
@@ -1143,13 +1208,13 @@ function rQa() {
   table($('tQa'), [{k: 'step', label: 'Step'}, {k: 'rows', label: 'Rows', n: 1, f: v => fmt(v)}], D.qa || []);
   const I = M.info;
   table($('tInputs'), [{k: 'k', label: 'Input'}, {k: 'v', label: 'File or setting'}], [
-    {k: 'Apollo export', v: I.readout.apollo_files.join(', ')}, {k: 'Internal accounts', v: I.internal}, {k: 'Fit profiles', v: I.fit_profiles + ' (country = ' + M.fit_country + ')'},
+    {k: `${SRC_LBL} input`, v: I.readout.apollo_files.join(', ')}, {k: 'Internal accounts', v: I.internal}, {k: 'Fit profiles', v: I.fit_profiles + ' (country = ' + M.fit_country + ')'},
     {k: 'Industry trend', v: I.trend}, {k: 'Scoring', v: I.scoring_profile}, {k: 'Graded on', v: M.as_of}]);
 }
 
 // ---- wire up
 document.querySelectorAll('#filters select').forEach(s => s.onchange = () => render());
-$('btnReset').onclick = () => { ['fList', 'fGrade', 'fAct', 'fTarget', 'fHire', 'fService', 'fSub', 'fApollo'].forEach(id => $(id).value = 'All');
+$('btnReset').onclick = () => { ['fList', 'fGrade', 'fAct', 'fTarget', 'fHire', 'fService', 'fSub', 'fApollo', 'fOwn', 'fBuyer'].forEach(id => $(id).value = 'All');
   $('fSigs').querySelectorAll('input').forEach(i => i.checked = false); $('fSigMode').value = 'any'; render(); };
 render();
 </script>

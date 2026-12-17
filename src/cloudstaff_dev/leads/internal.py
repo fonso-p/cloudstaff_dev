@@ -44,7 +44,12 @@ def add_fit(leads, path):
         pp = pd.concat([pp, pd.read_csv(by_size)], ignore_index=True)
     pp = pp.set_index("profile_key")
     emp = pd.to_numeric(leads["employee_count"], errors="coerce")
-    leads["fit_size_band"] = pd.cut(emp, bins=FIT_SIZE_EDGES, labels=FIT_SIZE_LABELS).astype("string")
+    sized_band = pd.cut(emp, bins=FIT_SIZE_EDGES, labels=FIT_SIZE_LABELS).astype("string")
+    # Optional Companies House uk_accounts size proxy (when employee_count is missing and list.toml enables it)
+    if L.size_from_uk_accounts and "_uk_size_band" in leads.columns:
+        proxy = leads["_uk_size_band"].astype("string")
+        sized_band = sized_band.fillna(proxy)
+    leads["fit_size_band"] = sized_band
     base_key = leads["industry"].fillna("Unknown") + "|" + L.fit_country
     sized = base_key + "|" + leads["fit_size_band"].fillna("")
     leads["fit_profile"] = sized.where(sized.isin(pp.index), base_key)

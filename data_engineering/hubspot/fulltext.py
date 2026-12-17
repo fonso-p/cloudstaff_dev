@@ -9,10 +9,19 @@ Kinds (user decisions 2026-12-11):
   cp          already-labelled complaint or praise threads with 2+ client emails, not in group1: only
               complaint / praise and their signal_emails (every message that complains / praises), on full
               text. Batches c01..
+  short       the 2-message two-way threads (catalog short_two_way) never labelled: first labels, on full
+              text, brief v3. Batches s01.. Staging adds them to full_run/sample.parquet (run_group
+              short_two_way) so `merge` takes them in.
+
+Brief v3 (user decision 2026-12-16): group1 from g091 (V3_GROUP1_FROM) and every short batch are labelled with
+schema_v3.brief_v3("full") (brief_v3.md), so they need no second v3 pass. Their threads start with the strictly
+causal CRM record line, and `check` validates them with schema_v3 (speaker rules included). g001-g090 stay v2.3.
 Complaint / praise threads with ONE client email need no agent: that email carries it (see `table`).
 
   python fulltext.py stage-all --kind group1 [--budget 160000 --max 45]   # writes all batches + manifest
   python fulltext.py status                                              # per kind: staged / done / invalid
+  python fulltext.py stage-all --kind short [--max 60]                   # short_two_way, appended to sample.parquet
+  python fulltext.py restage --kind group1                               # rebuild unlabelled batches' text (same threads)
   python fulltext.py prompt --name g01
   python fulltext.py check --name g01                                    # schema, order, quotes verbatim
   python fulltext.py compare --name g01                                  # group1 vs the digest labels
@@ -33,7 +42,14 @@ from thread_sample import BRIEF_V2_ORIGINAL, SIGNAL_EMAILS_FROM, digest, signal_
 
 BIG = 10**9
 FT = RUN / "fulltext"
-KINDS = {"group1": "g", "cp": "c"}
+KINDS = {"group1": "g", "cp": "c", "short": "s"}
+V3_GROUP1_FROM = 91            # group1 batches from g091 use brief v3 (user decision 2026-12-16)
+
+
+def is_v3(name: str) -> bool:
+    """True for the batches labelled with brief v3: short_two_way, and group1 from g091."""
+    return name.startswith("s") or (name.startswith("g") and name != "g00" and int(name[1:]) >= V3_GROUP1_FROM)
+
 CP = ["complaint", "praise"]   # the signals the cp backfill asks for
 
 PROMPT = """You are labelling email threads for a data-analysis project. Folder (Windows path):
@@ -57,6 +73,15 @@ CHECKS_FULL = """- each `subtopic` belongs to its topic's list
 - each evidence quote is copied verbatim from the thread
 - each `signal_emails` key appears in `signals`, and each of its quotes is copied verbatim from the message with that `n`
 """
+CHECKS_V3 = """- each `subtopic` belongs to its topic's list, and `topic_2` is null or a DIFFERENT topic
+- `signal_emails` has exactly one non-empty list for each signal in `signals` (and {} when there are none)
+- each `signal_emails` quote is copied verbatim from the message with that `n`
+- client-stance signals quote only messages whose sender is "client"; staff_concern only "Cloudstaff staff" /
+  "Cloudstaff staff?" messages
+- complaint_target and complaint_severity are set exactly when complaint is in signals, praise_target exactly when
+  praise is, reduce_reason exactly when reduce_staff is (otherwise null)
+- count the words of every `summary`: at most 25 (a longer one fails the whole batch); rewrite any that is over
+"""
 CHECKS_CP = """- `signal_emails` has an entry for "complaint" exactly when `complaint` is true, and for "praise" exactly
   when `praise` is true
 - each `signal_emails` quote is copied verbatim from the message with that `n`
@@ -69,6 +94,23 @@ FULL: nothing is cut and no messages are hidden. Copy `th` from the THREAD line.
 "input line", read "thread".
 
 """
+
+
+FORMAT_V3 = """INPUT FORMAT (this run): the input is a plain-text file, not JSONL. Each thread starts with
+"=== THREAD th=<number> ===", then the record line ([CLIENT_STATUS=... | ...]), then lines "client:" (the client
+company), "subjects:" and sometimes "note:", then its messages, each starting with
+"--- [<time>] <sender> (n=<number>)" followed by the message text. The sender starts with Cloudstaff, Cloudstaff
+staff, Cloudstaff staff?, client, other_external, system or unknown. Every message is shown IN FULL: nothing is
+cut and no messages are hidden. Messages are already in the order sent; the n numbers are message ids, not
+positions, so they may not count up: in signal_emails use the n shown on the message. Copy `th` from the THREAD
+line.
+
+"""
+
+
+def brief_v3_full() -> str:
+    from schema_v3 import brief_v3
+    return FORMAT_V3 + brief_v3("full")
 
 
 def brief_full() -> str:
@@ -113,7 +155,8 @@ Write JSONL, one line per thread, same order as the input.
 """
 
 def thread_text(d: dict) -> str:
-    out = [f"=== THREAD th={d['th']} ===", f"client: {d.get('client') or ''}", f"subjects: {d.get('subjects') or ''}"]
+    out = [f"=== THREAD th={d['th']} ==="] + ([d["crm"]] if d.get("crm") else []) + \
+          [f"client: {d.get('client') or ''}", f"subjects: {d.get('subjects') or ''}"]
     if d.get("note"):
         out.append(f"note: {d['note']}")
     for m in d["messages"]:
@@ -159,14 +202,65 @@ def client_counts() -> "pd.Series":
     return ms.groupby("thread_id").size()
 
 
-def build_texts(ths: list[int], hd: dict) -> dict[int, tuple[str, list[str]]]:
-    """th -> (thread text, mkeys by n) for full-text staging."""
+def crm_lines(ths: list[int]) -> dict[int, str]:
+    """th -> the strictly causal CRM record line (schema_v3.crm_header, as in train_v1), from the thread's
+    client shortcode and first message (full_run/sample.parquet, else the pipeline catalog)."""
+    import pandas as pd
+    from client_context import ClientContext
+    from schema_v3 import crm_header
+    src = pd.read_parquet(RUN / "sample.parquet", columns=["thread_id", "client", "first"])
+    cat = pd.read_parquet(RUN.parent / "pipeline" / "catalog" / "thread_catalog.parquet", columns=["thread_id", "client", "first"])
+    src = pd.concat([src, cat[~cat.thread_id.isin(src.thread_id)]]).set_index("thread_id").reindex(ths)
+    cc = ClientContext().at(src.client, src["first"], causal=True)
+    cc.index = src.index
+    return {int(th): crm_header(r.client_status_pit, r.active_headcount, r.tenure_months, r.headcount_delta_90d)
+            for th, r in cc.iterrows()}
+
+
+def restore_pasted(ms: "pd.DataFrame", pipe: Path) -> "pd.DataFrame":
+    """Put pasted Cloudstaff emails back into a non-Cloudstaff sender's text for labelling.
+
+    Since 2026-12-15 signals.py drops them from `own` (right for its keyword and apology features: they are
+    not the sender's words). A labeller needs them as context, though: sometimes the pasted copy is the only
+    place a Cloudstaff email appears in the thread (th 75130: 2,485 characters gone). Here those messages get
+    their text back with each pasted block wrapped in "[Pasted Cloudstaff email ...]" markers, so the speaker
+    rules still keep it out of client-stance quotes. Blocks are found on the raw text, before own_text strips
+    quote marks and addresses (after it, pasted.blocks misses some: 2 of 3 copies in th 75130); a block that
+    own_text's signature cut leaves open is closed. enrich_thread then leaves marked text alone."""
+    import pandas as pd
+    from pasted import END, END_TOP, START, START_TOP, mark_pasted
+    from signals import own_text
+
+    def marked(text: str) -> str:
+        t = own_text(mark_pasted(text)[0])
+        for a, z in ((START, END), (START_TOP, END_TOP)):
+            if t.count(a) > t.count(z):
+                t += f"\n{z}"
+        return t
+    other = ~ms.party.isin(["cloudstaff", "cs_staff"])
+    if not other.any():
+        return ms
+    raw = pd.read_parquet(pipe / "threads" / "messages.parquet", columns=["thread_id", "mkey", "text"],
+                          filters=[("thread_id", "in", sorted(set(ms.thread_id[other])))])
+    raw = raw[raw.text.str.contains("cloudstaff.com", case=False, na=False)].drop_duplicates(["thread_id", "mkey"])
+    full = raw.set_index(["thread_id", "mkey"]).text.map(marked)
+    key = pd.MultiIndex.from_arrays([ms.thread_id, ms.mkey])
+    new = pd.Series(full.reindex(key).values, index=ms.index)
+    hit = other & new.notna()
+    ms = ms.copy()
+    ms.loc[hit, "own"] = new[hit]
+    return ms
+
+
+def build_texts(ths: list[int], hd: dict, crm: dict | None = None) -> dict[int, tuple[str, list[str]]]:
+    """th -> (thread text, mkeys by n) for full-text staging. crm: th -> record line (v3 batches)."""
     import pandas as pd
     from msg_order import reply_links
     from signals import message_utc
     pipe = RUN.parent / "pipeline"
     ms = pd.read_parquet(pipe / "signals" / "message_signals.parquet")
     ms = ms[ms.thread_id.isin(ths)].copy()
+    ms = restore_pasted(ms, pipe)
     ms["sent"] = pd.to_datetime(ms.sent)
     ms = ms.sort_values(["thread_id", "sent", "pos"], ascending=[True, True, False])   # as thread_sample.prep
     by = dict(tuple(ms.groupby("thread_id")))
@@ -181,6 +275,8 @@ def build_texts(ths: list[int], hd: dict) -> dict[int, tuple[str, list[str]]]:
         d = {"th": th, "client": h.get("client"), "subjects": h.get("subjects"), "messages": msgs}
         if h.get("note"):
             d["note"] = h["note"]
+        if crm:
+            d["crm"] = crm.get(th)
         enrich_thread(d, keys, mails, utc, links)
         out[th] = (thread_text(d), keys)
     return out
@@ -205,6 +301,7 @@ def write_briefs() -> None:
     FT.mkdir(parents=True, exist_ok=True)
     (FT / "brief_full.md").write_text(brief_full(), encoding="utf-8")
     (FT / "brief_cp.md").write_text(brief_cp(), encoding="utf-8")
+    (FT / "brief_v3.md").write_text(brief_v3_full(), encoding="utf-8")
     old = FT / "brief_complaints.md"
     if old.exists():
         old.unlink()
@@ -213,6 +310,37 @@ def write_briefs() -> None:
 def manifest() -> dict:
     p = FT / "manifest.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def short_pool() -> tuple[list[int], dict]:
+    """short_two_way threads not yet in the run (sample.parquet), shuffled as prep does, and their headers
+    (th -> ("", {client name, subjects})) for build_texts."""
+    import pandas as pd
+    from clients import load_clients
+    cat = pd.read_parquet(RUN.parent / "pipeline" / "catalog" / "thread_catalog.parquet")
+    have = set(pd.read_parquet(RUN / "sample.parquet", columns=["thread_id"]).thread_id)
+    s = cat[cat.short_two_way & ~cat.thread_id.isin(have)].sample(frac=1, random_state=7)
+    names = load_clients().drop_duplicates("shortcode").set_index("shortcode").client_name
+    hd = {int(r.thread_id): ("", {"client": names.get(r.client, r.client), "subjects": r.subjects[:300]})
+          for r in s.itertuples()}
+    return [int(t) for t in s.thread_id], hd
+
+
+def add_to_sample(ths: list[int]) -> None:
+    """Append short_two_way threads to full_run/sample.parquet (run_group short_two_way, weight 1), as
+    `thread_sample.py prep --all --append --short-two-way` would, but without main-run batches."""
+    import pandas as pd
+    sp = RUN / "sample.parquet"
+    old = pd.read_parquet(sp)
+    sp.with_name("sample.before_short_two_way.parquet").write_bytes(sp.read_bytes()) \
+        if not sp.with_name("sample.before_short_two_way.parquet").exists() else None
+    cat = pd.read_parquet(RUN.parent / "pipeline" / "catalog" / "thread_catalog.parquet").set_index("thread_id")
+    new = cat.loc[[t for t in ths if t not in set(old.thread_id)]].reset_index()
+    new["run_group"], new["weight"] = "short_two_way", 1.0
+    new = new[[c for c in old.columns if c in new.columns]]
+    new = new.drop(columns=["subjects"]).assign(subjects=new.subjects.values)
+    pd.concat([old, new], ignore_index=True).to_parquet(sp)
+    print(f"sample.parquet: +{len(new)} short_two_way threads ({len(old) + len(new)} in all)")
 
 
 def pool(kind: str, hd: dict) -> list[int]:
@@ -229,11 +357,16 @@ def pool(kind: str, hd: dict) -> list[int]:
 
 def stage_all(args) -> None:
     write_briefs()
-    hd = headers()
-    ths = pool(args.kind, hd)
-    print(f"{args.kind}: {len(ths)} threads; building full text...")
-    texts = build_texts(ths, hd)
     prefix = KINDS[args.kind]
+    if args.kind == "short":
+        if any(n.startswith(prefix) for n in manifest()):
+            sys.exit("short batches are already staged; use `restage --kind short` to rebuild their text")
+        ths, hd = short_pool()
+    else:
+        hd = headers()
+        ths = pool(args.kind, hd)
+    print(f"{args.kind}: {len(ths)} threads; building full text...")
+    texts = build_texts(ths, hd, crm_lines(ths) if args.kind == "short" else None)
     batches, cur, size = [], [], 0
     for th in ths:
         n = len(texts[th][0])
@@ -254,9 +387,38 @@ def stage_all(args) -> None:
         sizes.append(write_batch(name, b, texts))
         man[name] = b
     (FT / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    if args.kind == "short":
+        add_to_sample(ths)
     import statistics
     print(f"staged {len(batches)} {args.kind} batches ({prefix}01..): {len(ths)} threads, {sum(sizes) / 1e6:.1f}M characters, "
           f"median {statistics.median(sizes) / 1e3:.0f}k per batch, threads per batch median {statistics.median(map(len, batches)):.0f}")
+
+
+def restage(args) -> None:
+    """Rebuild the input text of every not-yet-labelled batch of a kind from the current pipeline, same threads
+    and names (manifest unchanged); v3 batches get the CRM record line. Labelled batches are never touched."""
+    write_briefs()
+    prefix = KINDS[args.kind]
+    man = manifest()
+    names = [n for n in sorted(man) if n.startswith(prefix) and n != "g00"
+             and not (FT / "out" / f"{n}.jsonl").exists() and (not args.name or n >= args.name)]
+    ths = [t for n in names for t in man[n]]
+    if not ths:
+        sys.exit("nothing to restage")
+    if args.kind == "short":
+        import pandas as pd
+        from clients import load_clients
+        cat = pd.read_parquet(RUN.parent / "pipeline" / "catalog" / "thread_catalog.parquet").set_index("thread_id")
+        nm = load_clients().drop_duplicates("shortcode").set_index("shortcode").client_name
+        hd = {t: ("", {"client": nm.get(cat.at[t, "client"], cat.at[t, "client"]), "subjects": cat.at[t, "subjects"][:300]}) for t in ths}
+    else:
+        hd = headers()
+    v3 = [t for n in names if is_v3(n) for t in man[n]]
+    print(f"restaging {len(names)} {args.kind} batches ({names[0]}..{names[-1]}), {len(ths)} threads; {len(v3)} on brief v3")
+    texts = build_texts(ths, hd, crm_lines(v3) if v3 else None)   # only v3 threads get the record line
+    for n in names:
+        write_batch(n, man[n], texts)
+    print("done")
 
 
 def stage(args) -> None:
@@ -282,6 +444,19 @@ def read_in(name: str) -> dict[int, str]:
     return {int(parts[i]): parts[i + 1] for i in range(1, len(parts), 2)}
 
 
+SENDER = re.compile(r"^--- \[.*?\] (.*) \(n=(\d+)\)$", re.M)
+
+
+def parties_by_n(body: str) -> dict[int, str]:
+    """n -> party (signals.py names) from the message header lines, for the v3 speaker rules."""
+    out = {}
+    for who, n in SENDER.findall(body):
+        w = who.strip()
+        out[int(n)] = ("cs_staff?" if w.startswith("Cloudstaff staff?") else "cs_staff" if w.startswith("Cloudstaff staff")
+                       else "cloudstaff" if w.startswith("Cloudstaff") else w.split(" ")[0])
+    return out
+
+
 def messages_by_n(body: str) -> dict[int, str]:
     parts = re.split(r"^--- \[.*\] .* \(n=(\d+)\)$", body, flags=re.M)
     return {int(parts[i]): parts[i + 1] for i in range(1, len(parts), 2)}
@@ -305,11 +480,17 @@ def check_batch(name: str) -> tuple[str, list[str], int, int]:
     if [r.get("th") for r in recs] != list(ins):
         errs.append(f"th order/count differs: {len(recs)} records for {len(ins)} threads")
     cp = name.startswith("c")
+    v3 = is_v3(name)
+    if v3:
+        from schema_v3 import validate_record
     q = ok = 0
     for r in recs:
         th = r.get("th")
         body = ins.get(th, "")
-        if cp:
+        if v3:
+            for e in validate_record(r, "full", parties_by_n(body)):
+                errs.append(f"th {th}: {e}")
+        elif cp:
             sigs = [k for k in CP if r.get(k) is True]
             if set(r) != {"th", *CP, "signal_emails", "confidence"} or not all(isinstance(r.get(k), bool) for k in CP) \
                     or not (signal_emails_ok(r.get("signal_emails"), sigs) or (not sigs and r.get("signal_emails") == {})):
@@ -376,9 +557,19 @@ def compare(args) -> None:
             per = sum(len((r.get("signal_emails") or {}).get(k, [])) for r in kept) / max(len(kept), 1)
             print(f"  {k}: confirmed on {len(kept)}/{len(had)}, new on {len(new)}; emails per confirmed thread {per:.2f}")
         return
-    for f in ("topic", "subtopic", "stage", "outcome", "client_sentiment", "nature", "reduce_reason"):
-        same = sum(old[r["th"]].get(f) == r.get(f) for r in recs)
+    v3 = is_v3(args.name)
+    if v3:
+        from schema_v3 import SUBTOPIC_MAP_V2
+    for f in ("topic", "subtopic", "client_sentiment", "nature", "reduce_reason") if v3 else \
+            ("topic", "subtopic", "stage", "outcome", "client_sentiment", "nature", "reduce_reason"):
+        def was(o, f=f):          # v3 batches: the digest subtopic in v3 terms
+            return SUBTOPIC_MAP_V2.get((o.get("topic"), o.get("subtopic")), "other") if v3 and f == "subtopic" else o.get(f)
+        same = sum(was(old[r["th"]]) == r.get(f) for r in recs)
         print(f"  {f}: same on {same}/{len(recs)}")
+    if v3:
+        new = [r for r in recs if "churn_threat" in (r.get("signals") or [])]
+        sev = [r.get("complaint_severity") for r in recs if r.get("complaint_severity")]
+        print(f"  v3 only: churn_threat on {len(new)} {[r['th'] for r in new]}; complaint_severity {dict((k, sev.count(k)) for k in set(sev))}")
     gain, lose = {}, {}
     for r in recs:
         a, b = set(old[r["th"]].get("signals") or []), set(r.get("signals") or [])
@@ -410,7 +601,7 @@ def table(args) -> None:
     man = manifest()
     dropped = 0
     ov = cp_overrides()
-    for prefix, source in (("g", "fulltext_relabel"), ("c", "cp_backfill")):
+    for prefix, source in (("g", "fulltext_relabel"), ("s", "fulltext_label"), ("c", "cp_backfill")):
         for name in sorted(n for n in man if n.startswith(prefix) and n != "g00"):
             if check_batch(name)[0] != "done":
                 continue
@@ -477,13 +668,13 @@ def prompt(args) -> None:
     n = len(read_in(args.name))
     c = args.name.startswith("c")
     print(PROMPT.format(folder=str(RUN).replace("/", "\\"), name=args.name, n=n,
-                        brief="brief_cp.md" if c else "brief_full.md",
-                        checks=CHECKS_CP if c else CHECKS_FULL))
+                        brief="brief_cp.md" if c else "brief_v3.md" if is_v3(args.name) else "brief_full.md",
+                        checks=CHECKS_CP if c else CHECKS_V3 if is_v3(args.name) else CHECKS_FULL))
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["stage", "stage-all", "status", "prompt", "check", "compare", "table"])
+    ap.add_argument("cmd", choices=["stage", "stage-all", "restage", "status", "prompt", "check", "compare", "table"])
     ap.add_argument("--name")
     ap.add_argument("--kind", choices=sorted(KINDS))
     ap.add_argument("--budget", type=int, default=160_000, help="characters per batch (stage-all)")
@@ -493,7 +684,7 @@ def main() -> None:
     ap.add_argument("--n", type=int, default=20)
     ap.add_argument("--seed", type=int, default=3)
     args = ap.parse_args()
-    {"stage": stage, "stage-all": stage_all, "status": status, "prompt": prompt, "check": check,
+    {"stage": stage, "stage-all": stage_all, "restage": restage, "status": status, "prompt": prompt, "check": check,
      "compare": compare, "table": table}[args.cmd](args)
 
 

@@ -215,8 +215,12 @@ def enrich_thread(d: dict, keys: list, emails: list, utc, links: dict) -> tuple[
             shown_utc += 1
         # Cloudstaff emails pasted or forwarded inside a non-Cloudstaff sender's message (from b279)
         if not m["from"].lower().startswith("cloudstaff"):
-            m["text"], k2 = mark_pasted(m["text"])
-            pasted += k2
+            # full-text staging marks the raw text first (fulltext.restore_pasted): don't mark twice
+            if "[Pasted Cloudstaff email" in m["text"] or "[This text carries a Cloudstaff signature" in m["text"]:
+                pasted += m["text"].count("[Pasted Cloudstaff email") + m["text"].count("[This text carries")
+            else:
+                m["text"], k2 = mark_pasted(m["text"])
+                pasted += k2
         e = next(em, None)
         n += 1
         if isinstance(e, str) and "@" in e:

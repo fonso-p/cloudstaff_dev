@@ -14,7 +14,7 @@ from .rules import DECISION_MAKER, DISTRESS, DUPLICATE, NEWS_EVENTS, PROFILE_KIN
 # ---------------------------------------------------------------- 4. gates, score, reasons
 def gate(r):
     status = " ".join(str(r.get(k) or "") for k in ("registered_status", "filing_signal")).lower()
-    if re.search(DISTRESS, status):
+    if re.search(DISTRESS, status) or r.get("source_dissolved") is True:
         return "Excluded: distressed"
     if isinstance(r.get("internal_match"), str) and r["internal_match"].startswith("Existing client"):
         return "Existing client"
@@ -98,6 +98,24 @@ def chips(r, as_of):
     if not blank(r.get("cqc_needs_improvement_180d")) and r["cqc_needs_improvement_180d"] > 0:
         n = int(r["cqc_needs_improvement_180d"])
         out.append([f"CQC: {n} location{'s' if n > 1 else ''} rated Requires improvement or Inadequate in the last 6 months", "filing"])
+    if not blank(r.get("repd_projects")) and r["repd_projects"] > 0:
+        n = int(r["repd_projects"])
+        mw = r.get("repd_mw")
+        mw_txt = f" · {mw:,.1f} MW" if not blank(mw) and mw > 0 else ""
+        tech_txt = f" ({r['repd_techs']})" if not blank(r.get("repd_techs")) else ""
+        out.append([f"REPD: {n} project{'s' if n > 1 else ''}{mw_txt}{tech_txt}", "info"])
+    if not blank(r.get("group_companies")) and r["group_companies"] >= 3 and "renewable" in str(r.get("lead_list") or "").lower():
+        out.append([f"Group portfolio: {int(r['group_companies'])} companies / SPVs", "info"])
+    if not blank(r.get("web_tech")):
+        out.append([f"Cloud software: {r['web_tech']}", "pitch"])
+    if not blank(r.get("web_accreditations")):
+        out.append([f"Accreditations: {r['web_accreditations']}", "info"])
+    if r.get("uk_accounts_dormant") is True:
+        out.append(["Dormant Companies House accounts", "warn"])
+    if not blank(r.get("recent_director_appointments")) and r.get("event_labelled_by") != "Companies House officers":
+        rd = r.get("recent_director_date")
+        dt_txt = f" · {rd:%b %Y}" if not blank(rd) and not pd.isna(rd) else ""
+        out.append([f"New director appointed{dt_txt}: {str(r['recent_director_appointments']).split(';')[0]}", "filing"])
     fs = r.get("filing_signal")
     if not blank(fs) and fs != "None" and not str(r.get("grade", "")).startswith("Excluded"):
         fd = r.get("filing_signal_date")
@@ -115,8 +133,8 @@ def chips(r, as_of):
         if r.get(f"{s}_band") == FIT["chip_band"] and not blank(p) and not blank(usual) and p >= FIT["chip_min_lift"] * usual:
             size = f", {r['fit_size_band']} staff" if s != "fit_branch_1y" and not blank(r.get("fit_size_band")) else ""
             out.append([f"Fit: likely {lbl} ({p:.0%} vs usual {usual:.0%}{size})", "fit"])
-    if not blank(r.get("parent_company")):          # Apollo's parent company field: Apollo column
-        out.append([f"Part of {r['parent_company']}", "apollo"])
+    if not blank(r.get("parent_company")):          # source parent company field
+        out.append([f"Part of {r['parent_company']}", "apollo" if L.source_format == "apollo" else "info"])
     # an owner or director who is an Apollo contact is not a chip (24 Nov 2026, user): the owner / director badges on
     # Best contact already say it; the "Owner / Director is an Apollo contact" filters still find them
     if not blank(r.get("competitor_client")):       # from candidates' CVs (Client Extraction)
@@ -146,13 +164,20 @@ def chips(r, as_of):
 def grade(leads, contacts, events, as_of):
     # contacts: best contact and decision-maker counts, shown on the page; not in the score
     # a named owner (Companies House) who is an Apollo contact is the best contact; the rest keep the seniority order
-    if "is_owner" in contacts.columns:
-        contacts = contacts.assign(_own=~contacts["is_owner"]).sort_values(["account_id", "_own"], kind="stable").drop(columns="_own")
-    c = contacts.assign(_dm=contacts["seniority"].str.lower().isin(DECISION_MAKER), _ver=contacts["email_status"].eq("Verified"))
-    c["_dmv"] = c["_dm"] & c["_ver"]
-    agg = c.groupby("account_id").agg(n_contacts=("name", "size"), decision_makers=("_dm", "sum"), verified_emails=("_ver", "sum"),
-                                      dm_verified=("_dmv", "sum"), best_contact=("name", "first"), best_title=("title", "first"))
-    leads = leads.merge(agg, on="account_id", how="left")
+    if len(contacts):
+        if "is_owner" in contacts.columns:
+            contacts = contacts.assign(_own=~contacts["is_owner"]).sort_values(["account_id", "_own"], kind="stable").drop(columns="_own")
+        c = contacts.assign(_dm=contacts["seniority"].fillna("").str.lower().isin(DECISION_MAKER), _ver=contacts["email_status"].eq("Verified"))
+        c["_dmv"] = c["_dm"] & c["_ver"]
+        agg = c.groupby("account_id").agg(n_contacts=("name", "size"), decision_makers=("_dm", "sum"), verified_emails=("_ver", "sum"),
+                                          dm_verified=("_dmv", "sum"), best_contact=("name", "first"), best_title=("title", "first"))
+        leads = leads.merge(agg, on="account_id", how="left")
+    else:
+        for k in ("n_contacts", "decision_makers", "verified_emails", "dm_verified"):
+            leads[k] = 0
+        leads["best_contact"], leads["best_title"] = None, None
+    for k in ("n_contacts", "decision_makers", "verified_emails", "dm_verified"):
+        leads[k] = leads[k].fillna(0).astype(int)
 
     leads["grade"] = leads.apply(gate, axis=1)
     scorable = elig = leads["grade"].isna()        # scored and tiered (leads outside the target industry too, since 24 Nov 2026)

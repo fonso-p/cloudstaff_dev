@@ -232,9 +232,17 @@ NOT_CLIENT_VOICE = CLOUDSTAFF_PARTIES | STAFF_PARTIES
 # ---------------------------------------------------------------------------------- per-signal detail fields
 COMPLAINT_TARGETS = ["staff", "cloudstaff", "both"]
 COMPLAINT_SEVERITY = {
-    "routine_friction": "ordinary dissatisfaction raised and handled in the normal course",
-    "severe_escalation": "ANY of: taken to management / directors; demands a refund or credit; threatens the "
-                         "account or contract; the same issue chased repeatedly without resolution",
+    "routine_friction": "ordinary dissatisfaction raised and handled in the normal course, including one or two "
+                        "follow-ups that get answered, frustrated wording on its own, an issue fixed within the "
+                        "thread after normal back-and-forth, a past problem mentioned in passing, a polite inquiry "
+                        "about a credit or proration, a prospect negotiating terms, or urgency on its own",
+    "severe_escalation": "the client does at least ONE of: (1) takes the issue to, or says it will take it to, "
+                         "Cloudstaff management or directors; (2) demands a refund, credit, discount or waived "
+                         "charge as compensation for a failure or disputed charge (not a polite inquiry about a "
+                         "routine credit or proration); (3) threatens the account, the contract or future hiring; "
+                         "(4) chases the same issue at least TWICE after first raising it with no real answer from "
+                         "Cloudstaff in between (three or more client messages on it), or says it has been chasing "
+                         "for weeks or months",
 }
 PRAISE_TARGETS = ["staff", "cloudstaff", "both"]
 # rule 5: the order is the tie-breaker when several reasons are given (first listed wins)
@@ -418,8 +426,22 @@ def crm_header(status: str | None, seats=None, tenure_months=None, seats_change_
 def from_v2(r) -> dict:
     """A v2 label row (labels.parquet / labels_v1) in v3 terms, with what v2 never asked masked:
     churn_threat, complaint_target, complaint_severity, and the NEW subtopics (a v2 row can never be one).
-    notice_period_dispute is masked by the row's own provenance (has_notice_period_dispute)."""
+    notice_period_dispute is masked by the row's own provenance (has_notice_period_dispute).
+    A row labelled natively on brief v3 (schema_version == SCHEMA_VERSION: group1 from g091, short_two_way)
+    passes through unchanged and unmasked."""
     g = r.get if isinstance(r, dict) else (lambda k, d=None: getattr(r, k, d))
+    if g("schema_version") == SCHEMA_VERSION:
+        sigs = [s for s in list(g("signals") if g("signals") is not None else []) if s in SIGNALS]
+        t2 = g("topic_2")
+        none = lambda x: None if x is None or x != x else x  # noqa: E731  (NaN from parquet -> None)
+        return {
+            "topic": g("llm_topic") or g("topic"), "subtopic": g("subtopic"), "topic_2": none(t2),
+            "nature": g("nature"), "client_sentiment": g("client_sentiment"), "signals": sigs,
+            "praise_target": none(g("praise_target")), "reduce_reason": none(g("reduce_reason")),
+            "complaint_target": none(g("complaint_target")), "complaint_severity": none(g("complaint_severity")),
+            "any_client_friction": any_client_friction(sigs),
+            "mask_churn_threat": False, "mask_complaint_detail": False, "mask_notice_period_dispute": False,
+        }
     topic = g("llm_topic") or g("topic")
     sub = SUBTOPIC_MAP_V2.get((topic, g("subtopic")), "other")
     t2 = g("topic_2")
@@ -430,6 +452,7 @@ def from_v2(r) -> dict:
         "topic": topic, "subtopic": sub, "topic_2": t2, "nature": g("nature"), "client_sentiment": g("client_sentiment"),
         "signals": sigs, "praise_target": g("praise_target") if "praise" in sigs else None,
         "reduce_reason": (rr if rr in REDUCE_REASONS else "other") if "reduce_staff" in sigs else None,
+        "complaint_target": None, "complaint_severity": None,
         "any_client_friction": any_client_friction(sigs),
         "mask_churn_threat": True, "mask_complaint_detail": True,
         "mask_notice_period_dispute": not bool(g("has_notice_period_dispute", True)),
@@ -515,6 +538,13 @@ def brief_v3(mode: str = "full") -> str:
 {_list(COMPLAINT_SEVERITY, "    ")}
   otherwise null. Judge by these facts, not by the topic: a billing complaint is not severe by default and a
   staff-performance complaint is not routine by default.
+  Examples:
+    - severe_escalation: client demands a 50% fee reduction for poor performance; client disputes notice charges
+      and refuses to pay for undelivered service; client chases a missing credit memo three times with no update
+      in between; client flags an unresolved performance problem that has dragged on for months.
+    - routine_friction: client asks politely whether a credit can be applied after a staffer leaves; a prospect
+      pushes back on contract wording and then signs; client is frustrated after one week with no candidates yet;
+      client mentions in passing that a previous AM was slow while praising the new one.
 - "praise_target": when praise is in signals: staff, cloudstaff or both; otherwise null.
 - "reduce_reason": when reduce_staff is in signals, one of the list below; otherwise null. If several reasons are
   given, take the FIRST one in this order:

@@ -39,7 +39,7 @@ def cqc_event_homes():
             homes = json.loads(r.locations) if r.locations else []
         except ValueError:
             homes = []
-        acc = "AP-" + re.sub("^apollo-", "", r.company_id)
+        acc = L.to_account_id(r.company_id)
         out[(acc, r.date, r.url)] = [{"name": h.get("name"), "city": h.get("city"), "beds": h.get("beds"),
                                       "url": "https://www.cqc.org.uk/location/" + h["id"]} for h in homes if h.get("id")]
     return out
@@ -63,12 +63,15 @@ def compound_events(leads, ev, as_of):
                 if src == "cqc" and cat not in REGISTER_SCORED:
                     continue                           # a new registered manager: shown, not scored
                 conf = str(x.event_confidence or "")
-                f = 1.0 if conf.startswith(("labelled by", "from ")) else CONFIDENCE_FACTOR.get(conf, 1.0)
+                f = (0.5 if src == "officers"
+                     else 1.0 if conf.startswith(("labelled by", "from "))
+                     else CONFIDENCE_FACTOR.get(conf, 1.0))
                 # a person's review (event_overrides.csv) of one headline: applied below to the whole event it belongs to
                 ovr = next((c for p, c in overrides.get(r["company_name"], []) if str(x.title or "").startswith(p)), None)
                 if ovr:
                     f = 1.0
-                kind = {"cqc": "CQC", "fts": "contract", "manual": "hand-labelled", OWN_SITE_SOURCE: "own site"}.get(src, "news")
+                kind = {"cqc": "CQC", "repd": "REPD", "fts": "contract", "officers": "CH officers",
+                        "manual": "hand-labelled", OWN_SITE_SOURCE: "own site"}.get(src, "news")
                 url = x.url if isinstance(x.url, str) and x.url else None
                 items.append({"cat": cat, "date": x.published, "f": f, "kind": kind, "title": x.title, "ovr": ovr, "url": url,
                               "homes": homes.get((r["account_id"], str(x.published_at)[:10], url), []) if src == "cqc" else []})
@@ -163,10 +166,12 @@ def target_check(leads):
             on.append(None); why.append(None); continue
         sic, naics = _codes(r.sic_us), _codes(r.naics)
         uk = re.findall(r"\b(\d{5})\b", str(r.uk_sic or ""))
-        hit = ([f"SIC {c}" for c in sic if c[:4] in rules["sic"]] + [f"NAICS {c}" for c in naics if c[:4] in rules["naics"]]
-               + [f"UK SIC {c}" for c in uk if c[:2] in rules["uk"]])
-        strong = [f"UK SIC {c}" for c in uk if c[:2] in OTHER_TRADE_UK_STRONG]
-        weak = [f"UK SIC {c}" for c in uk if c[:2] in OTHER_TRADE_UK_WEAK]
+        uk_targets = rules.get("uk", set())
+        hit = ([f"SIC {c}" for c in sic if c[:4] in rules.get("sic", set())]
+               + [f"NAICS {c}" for c in naics if c[:4] in rules.get("naics", set())]
+               + [f"UK SIC {c}" for c in uk if any(c.startswith(t) for t in uk_targets)])
+        strong = [f"UK SIC {c}" for c in uk if c[:2] in OTHER_TRADE_UK_STRONG and not any(c.startswith(t) for t in uk_targets)]
+        weak = [f"UK SIC {c}" for c in uk if c[:2] in OTHER_TRADE_UK_WEAK and not any(c.startswith(t) for t in uk_targets)]
         web = [] if blank(r.service_lines) else str(r.service_lines).split("; ")   # what its website says it does
         industry_ok = isinstance(r.industry, str) and r.industry in r.list_target
         supplier = isinstance(r.industry, str) and r.industry in L.supplier_groups   # Apollo itself names a supplier trade
@@ -179,7 +184,7 @@ def target_check(leads):
         elif web and not supplier:
             on.append(True); why.append(f"website: {', '.join(web[:3])}")
         else:
-            on.append(industry_ok); why.append(f"Apollo industry only: {r.industry_raw}" + (f" (website mentions {web[0]})" if web else ""))
+            on.append(industry_ok); why.append(f"{L.source_label} industry only: {r.industry_raw}" + (f" (website mentions {web[0]})" if web else ""))
     leads["_on_target"], leads["fit_basis"] = on, why
     leads["on_target"] = on                        # same, kept in the outputs
     # a lead the evidence puts in the target gets the target's industry group for fit and trend (Apollo's label kept in

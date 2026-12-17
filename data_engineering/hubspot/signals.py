@@ -96,6 +96,132 @@ COMPLAINT_NET = re.compile(
     r"(serious|major|ongoing|recurring|repeated) (issue|problem|concern)s?)\b"
 )
 SYSTEM_SENDER = re.compile(r"(?i)^(no-?reply|noreply|do-?not-?reply|notifications?|mailer-daemon|postmaster|alerts?)@")
+OUTLOOK_BANNER_RE = re.compile(r"(?i)don['’]t often get email from\s+([\w.+'-]+@[\w-]+(?:\.[\w-]+)+)")
+AT_MENTION_RE = re.compile(r"(?<![\w.+'-])@[^@\n]{1,60}<mailto:[^>]+>|(?<![\w.+'-])@[\w.+'-]+@[\w.-]+", re.I)
+EMAIL_IN_TEXT_RE = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+CS_SIG_URL_RE = re.compile(
+    r"(?i)cloudstaff\.com/resources/signature|images\.cloudstaff\.com|bookwithme/user/[^>\s]+@cloudstaff\.com"
+)
+URL_STRIP_RE = re.compile(r"<?https?://\S+>?", re.I)
+
+
+def _banner_email(text: str) -> str | None:
+    if not isinstance(text, str) or not text:
+        return None
+    m = OUTLOOK_BANNER_RE.search(text[:350])
+    return m.group(1).lower().rstrip(".") if m else None
+
+
+def _sig_tail(clean: str) -> str:
+    """Signature / sign-off region of a message: from SIG_CUT onward if present, else last 20 non-empty lines."""
+    m = SIG_CUT.search(clean)
+    if m:
+        return clean[m.start():]
+    lines = [ln for ln in clean.splitlines() if ln.strip()]
+    return "\n".join(lines[-20:])
+
+
+def _infer_nosender_party(
+    msgs: pd.DataFrame,
+    dmap: pd.DataFrame,
+    staff_emails_global: set[str],
+) -> pd.Series:
+    """Classify no-sender messages (from_email is null) in signals.py without touching threads.py / mkey.
+
+    Priority:
+      1. Outlook external-sender banner ("don't often get email from <addr>") -> resolved like a recorded sender.
+      2. Known cs_staff email/name in the sign-off -> "cs_staff".
+      3. Known client contact email/name of the thread in the sign-off -> "client?".
+      4. Cloudstaff signature (signature URLs, or @cloudstaff.* in the sign-off after stripping @-mentions & URLs)
+         -> "cloudstaff".
+      5. Replied to Cloudstaff (side == "external?") in a client thread -> "client?", else "other_external".
+      6. Fallback -> "unknown".
+    """
+    nosend = msgs.from_email.isna()
+    out = msgs.party.copy()
+    if not nosend.any():
+        return out
+
+    # Build per-thread known contact lookups from recorded senders
+    has_sender = ~nosend
+    def _contact_maps(sub: pd.DataFrame) -> tuple[dict, dict]:
+        em_map: dict = {}
+        nm_map: dict = {}
+        for th, em, nm in zip(sub.thread_id, sub.from_email, sub.from_name):
+            if isinstance(em, str) and "@" in em:
+                em_map.setdefault(th, set()).add(em.lower())
+            if isinstance(nm, str):
+                nm_c = re.sub(r"\s+", " ", nm).strip().lower()
+                if len(nm_c) >= 5 and " " in nm_c:
+                    nm_map.setdefault(th, set()).add(nm_c)
+        return em_map, nm_map
+
+    staff_em_th, staff_nm_th = _contact_maps(msgs[has_sender & msgs.party.eq("cs_staff")])
+    client_em_th, client_nm_th = _contact_maps(msgs[has_sender & msgs.party.eq("client")])
+    dmap_client = dmap.shortcode.to_dict()
+    cs_doms = tuple(f"@{d}" for d in CLOUDSTAFF)
+
+    sub = msgs.loc[nosend, ["thread_id", "side", "thread_client", "text", "_banner_email"]]
+    results = []
+    for th, side, tc, txt, bem in zip(sub.thread_id, sub.side, sub.thread_client, sub.text, sub._banner_email):
+        # 1. Exact sender from Outlook external-sender banner
+        if isinstance(bem, str) and "@" in bem:
+            bdom = bem.split("@")[-1]
+            if bem in staff_emails_global:
+                results.append("cs_staff")
+            elif bdom in CLOUDSTAFF:
+                results.append("cloudstaff")
+            elif pd.notna(dmap_client.get(bdom)):
+                results.append("client")
+            elif registrable(bdom) in FREEMAIL:
+                results.append("freemail")
+            elif SYSTEM_SENDER.match(bem):
+                results.append("system")
+            else:
+                results.append("other_external")
+            continue
+
+        s = txt if isinstance(txt, str) else ""
+        clean = AT_MENTION_RE.sub(" ", s)
+        tail = _sig_tail(clean)
+        tail_emails = {e.lower().rstrip(".") for e in EMAIL_IN_TEXT_RE.findall(URL_STRIP_RE.sub(" ", tail))}
+
+        # 2. Exact email in sign-off: cs_staff > known client > Cloudstaff signature
+        s_ems = staff_em_th.get(th)
+        if (tail_emails & staff_emails_global) or (s_ems and (tail_emails & s_ems)):
+            results.append("cs_staff")
+            continue
+
+        c_ems = client_em_th.get(th)
+        if c_ems and (tail_emails & c_ems):
+            results.append("client?")
+            continue
+
+        if CS_SIG_URL_RE.search(clean) or any(e.endswith(cs_doms) for e in tail_emails):
+            results.append("cloudstaff")
+            continue
+
+        # 3. Known full name in the last 10 non-empty lines (when no signature email matched)
+        short_tail = "\n".join([ln for ln in clean.splitlines() if ln.strip()][-10:]).lower()
+        s_nms = staff_nm_th.get(th)
+        if s_nms and any(n in short_tail for n in s_nms):
+            results.append("cs_staff")
+            continue
+
+        c_nms = client_nm_th.get(th)
+        if c_nms and any(n in short_tail for n in c_nms):
+            results.append("client?")
+            continue
+
+        # 4. External reply in a client thread -> client?
+        if side == "external?":
+            results.append("client?" if pd.notna(tc) else "other_external")
+            continue
+
+        results.append("unknown")
+
+    out.loc[nosend] = results
+    return out
 
 
 def own_text(text: str) -> str:
@@ -288,8 +414,13 @@ def main() -> None:
         return e.split("@")[-1].lower() if isinstance(e, str) and "@" in e else None
 
     msgs["from_dom"] = msgs.from_email.map(dom)
+    msgs["_banner_email"] = None
+    nosend_mask = msgs.from_email.isna()
+    if nosend_mask.any():
+        msgs.loc[nosend_mask, "_banner_email"] = msgs.loc[nosend_mask, "text"].map(_banner_email)
     all_doms = pd.concat([
         msgs.from_dom,
+        msgs["_banner_email"].map(dom),
         msgs.to.fillna("").str.split(";").explode().map(dom),
         msgs.cc.fillna("").str.split(";").explode().map(dom),
     ]).dropna().unique()
@@ -307,27 +438,31 @@ def main() -> None:
 
     reg = msgs.from_dom.map(registrable, na_action="ignore")
     msgs["party"] = np.select(
-        [msgs.side.eq("cloudstaff"), msgs.from_client.notna(), reg.isin(FREEMAIL),
-         msgs.from_email.fillna("").str.match(SYSTEM_SENDER.pattern), msgs.side.str.startswith("external")],
+        [msgs.from_email.notna() & msgs.side.eq("cloudstaff"), msgs.from_client.notna(), reg.isin(FREEMAIL),
+         msgs.from_email.fillna("").str.match(SYSTEM_SENDER.pattern),
+         msgs.from_email.notna() & msgs.side.str.startswith("external")],
         ["cloudstaff", "client", "freemail", "system", "other_external"], default="unknown",
     )
-    # newest messages with no header: an external reply in a client thread counts as the client
-    guess = msgs.party.eq("unknown") & msgs.side.eq("external?") & msgs.thread_client.notna()
-    msgs.loc[guess, "party"] = "client?"
     # offshore staff writing from a client-issued address
+    staff_emails_global: set[str] = set()
     if not args.no_roster:
         from scrub import client_issued_staff, load_roster, HANDLE
         staff, _ = client_issued_staff(load_roster(cache=args.threads.parent / "staff_roster.parquet"))
-        emails = set(staff.customer_email)
+        staff_emails_global = set(staff.customer_email)
         # only handles shaped like Cloudstaff usernames (nickname + surname initials: AnnaF, JazzyB), so a
         # client called "(Bob)" in a display name is not taken for staff
         u = staff.username.dropna()
         handles = set(u[u.str.fullmatch(r"[A-Z]?[a-z]{2,}[A-Z]{1,2}")].str.lower())
         handle = msgs.from_name.fillna("").str.extract(HANDLE.pattern, expand=False).str.lower()
         is_staff = msgs.party.isin(["client", "client?", "other_external", "freemail", "unknown"]) & (
-            msgs.from_email.fillna("").str.lower().isin(emails) | handle.isin(handles))
+            msgs.from_email.fillna("").str.lower().isin(staff_emails_global) | handle.isin(handles))
         msgs.loc[is_staff, "party"] = "cs_staff"
-        print(f"cs_staff: {int(is_staff.sum()):,} messages from {msgs.from_email[is_staff].str.lower().nunique():,} addresses")
+        print(f"cs_staff (headered): {int(is_staff.sum()):,} messages from {msgs.from_email[is_staff].str.lower().nunique():,} addresses")
+
+    # no-sender messages (pos == 0 with no recorded from_email): Outlook banner, sign-off contacts, Cloudstaff sig, else external? -> client?
+    msgs["party"] = _infer_nosender_party(msgs, dmap, staff_emails_global)
+    msgs.drop(columns=["_banner_email"], inplace=True)
+    print("no-sender party:", msgs.loc[nosend_mask, "party"].value_counts().to_dict())
 
     # ---- apologies and complaint candidates (own words only)
     msgs["own"] = msgs.text.map(own_text)

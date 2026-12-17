@@ -10,7 +10,7 @@ from cloudstaff_dev.common import paths
 
 from .config import L
 from .events import _codes
-from .helpers import blank, jsonable
+from .helpers import blank, jsonable, series_to_account_id
 from .rules import DUPLICATE, OFFICER_ORDER, OWNERSHIP_EVENT_DAYS, OWNERSHIP_PRIVATE
 
 
@@ -20,16 +20,41 @@ def add_service_lines(leads, db):
         return leads.assign(service_lines=None)
     import sqlite3
     with sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True) as con:
-        cards = dict(con.execute("SELECT company_id, data FROM company_profiles WHERE company_id LIKE 'apollo-%'").fetchall())
+        cards = dict(con.execute("SELECT company_id, data FROM company_profiles WHERE company_id LIKE ?", (L.id_prefix + "%",)).fetchall())
     def tags(r):
-        raw = cards.get("apollo-" + r["account_id"][3:])
+        raw = cards.get(L.to_company_id(r["account_id"]))
         if not raw:
             return None
         c = json.loads(raw)
-        text = " ".join([c.get("site_name") or "", c.get("description") or "", " ".join(c.get("keywords") or []), r["company_name"]]).lower()
+        text = " ".join([c.get("site_name") or "", c.get("description") or "", " ".join(c.get("keywords") or []),
+                         " ".join(c.get("tech_hits") or []), r["company_name"]]).lower()
         found = [k for k, rx in L.service_lines.get(r["lead_list"], {}).items() if re.search(rx, text)]
         return "; ".join(found) or None
     return leads.assign(service_lines=leads.apply(tags, axis=1))
+
+
+CLOUD_ACCT_TECH = {"Xero", "QuickBooks", "Sage", "FreeAgent", "Dext", "IRIS", "Karbon", "TaxCalc", "CCH", "BrightPay", "AutoEntry"}
+ACCT_ACCRED = {"ICAEW", "ACCA", "AAT", "CIMA", "CTA", "ICAS"}
+
+
+def add_web_tech(leads, db):
+    """Cloud software and professional accreditations detected on the company's website (from profile.py tech_hits)."""
+    if not db.exists():
+        return leads.assign(web_tech=None, web_accreditations=None)
+    import sqlite3
+    with sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True) as con:
+        cards = dict(con.execute("SELECT company_id, data FROM company_profiles WHERE company_id LIKE ?", (L.id_prefix + "%",)).fetchall())
+    techs, accreds = [], []
+    for r in leads.itertuples():
+        raw = cards.get(L.to_company_id(r.account_id))
+        if not raw:
+            techs.append(None); accreds.append(None); continue
+        hits = json.loads(raw).get("tech_hits") or []
+        t = [h for h in hits if h in CLOUD_ACCT_TECH]
+        a = [h for h in hits if h in ACCT_ACCRED]
+        techs.append("; ".join(dict.fromkeys(t)) or None)
+        accreds.append("; ".join(dict.fromkeys(a)) or None)
+    return leads.assign(web_tech=techs, web_accreditations=accreds)
 
 
 def add_roles(leads, db):
@@ -41,8 +66,8 @@ def add_roles(leads, db):
     import sqlite3
     from cloudstaff_dev.common.roles import RoleMatcher
     with sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True) as con:
-        jp = pd.read_sql("SELECT company_id, title, posted_at FROM job_postings WHERE company_id LIKE 'apollo-%'", con)
-    jp["account_id"] = "AP-" + jp["company_id"].str.slice(7)
+        jp = pd.read_sql("SELECT company_id, title, posted_at FROM job_postings WHERE company_id LIKE ?", con, params=(L.id_prefix + "%",))
+    jp["account_id"] = series_to_account_id(jp["company_id"], L)
     jp["posted"] = pd.to_datetime(jp["posted_at"], errors="coerce")
     m = RoleMatcher(report).match(jp["title"].unique())
     jp = jp.merge(m, on="title", how="left")
@@ -69,7 +94,7 @@ def job_recency(leads, db):
     with sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True) as con:
         jp = pd.read_sql("SELECT company_id, posted_at FROM job_postings", con)
     jp["posted"] = pd.to_datetime(jp["posted_at"], errors="coerce")
-    jp["account_id"] = "AP-" + jp["company_id"].str.replace("^apollo-", "", regex=True)
+    jp["account_id"] = series_to_account_id(jp["company_id"], L)
     today = pd.Timestamp.today().normalize()
     g = jp.groupby("account_id")["posted"].agg(jobs_new_30d=lambda s: int((s >= today - pd.Timedelta(days=30)).sum()),
                                                 jobs_new_90d=lambda s: int((s >= today - pd.Timedelta(days=90)).sum()), jobs_newest="max")
@@ -104,7 +129,7 @@ def register_events(leads):
         cq = d["source"] == "cqc"
         d.loc[cq, "match"] = d.loc[cq, "company_id"].map(basis)
     d["match"] = d["match"].fillna("")
-    out = pd.DataFrame({"account_id": "AP-" + d["company_id"].str.replace("^apollo-", "", regex=True), "date": d["date"],
+    out = pd.DataFrame({"account_id": series_to_account_id(d["company_id"], L), "date": d["date"],
                         "category": d["category"], "headline": d["headline"], "url": d["url"], "publisher": d["publisher"],
                         "labelled_by": d["labelled_by"], "note": d["detail"], "kind": "register", "source": d["source"], "match": d["match"]})
     reviews, names = load_reviews(), dict(zip(leads["account_id"], leads["company_name"]))
@@ -124,17 +149,66 @@ def add_cqc(leads):
         leads["cqc_match"] = None
         return leads
     c = pd.read_csv(L.cqc_providers, dtype=str, keep_default_na=False, na_values=[""])
-    c["account_id"] = "AP-" + c.pop("company_id").str.replace("^apollo-", "", regex=True)
+    c["account_id"] = series_to_account_id(c.pop("company_id"), L)
     for k in ("cqc_locations", "cqc_care_homes", "cqc_beds", "cqc_homecare_locations", "cqc_needs_improvement",
               "cqc_needs_improvement_180d", "cqc_new_locations", "cqc_closed_locations"):
         c[k] = pd.to_numeric(c[k], errors="coerce")
     return leads.merge(c, on="account_id", how="left")
 
 
+def add_repd(leads):
+    """UK Renewable Energy Planning Database (repd.py): projects, total MW, technologies, statuses."""
+    if not L.repd_projects.exists():
+        for k in ("repd_match", "repd_projects", "repd_mw", "repd_techs", "repd_statuses", "repd_operators"):
+            leads[k] = None
+        return leads
+    r = pd.read_csv(L.repd_projects, dtype=str, keep_default_na=False, na_values=[""])
+    r["account_id"] = series_to_account_id(r.pop("company_id"), L)
+    for k in ("repd_projects", "repd_mw", "repd_operational", "repd_under_construction", "repd_awaiting_construction", "repd_in_planning"):
+        if k in r.columns:
+            r[k] = pd.to_numeric(r[k], errors="coerce")
+    return leads.merge(r, on="account_id", how="left")
+
+
+def add_uk_accounts_size(leads):
+    """Parse Companies House `uk_accounts` into category, dormant flag, and (when L.size_from_uk_accounts is enabled
+    and employee_count is missing) a clearly labelled size band proxy for Client Propensity Fit."""
+    cats, dorm, proxy = [], [], []
+    for v in leads.get("uk_accounts", pd.Series(dtype=object)):
+        s = "" if blank(v) else str(v).split("(")[0].strip().upper()
+        cats.append(s or None)
+        is_dorm = "DORMANT" in s
+        dorm.append(is_dorm)
+        if not s or is_dorm or "NO ACCOUNTS" in s or "UNAUDITED" in s:
+            proxy.append(None)
+        elif "MICRO" in s:
+            proxy.append("1-10")
+        elif "SMALL" in s or "TOTAL EXEMPTION" in s or "AUDIT EXEMPTION" in s or "FILING EXEMPTION" in s:
+            proxy.append("11-50")
+        elif "MEDIUM" in s:
+            proxy.append("51-200")
+        elif "GROUP" in s or "FULL" in s:
+            proxy.append("201+")
+        else:
+            proxy.append(None)
+    leads["uk_accounts_category"] = cats
+    leads["uk_accounts_dormant"] = dorm
+    leads["_uk_size_band"] = proxy
+    if L.size_from_uk_accounts:
+        if "size_source" not in leads.columns:
+            leads["size_source"] = None
+        miss = leads["employee_band"].isna() & leads["_uk_size_band"].notna()
+        # Map 201+ proxy to employee_band "201-500" (or keep "201+") for display consistency
+        leads.loc[miss, "employee_band"] = leads.loc[miss, "_uk_size_band"]
+        leads.loc[miss, "size_source"] = "Companies House accounts"
+    return leads
+
+
 def review_flags(leads):
-    """Apply L.register_reviews to the CQC match, and write match_review: what still needs a person's check."""
+    """Apply L.register_reviews to CQC and REPD matches, and write match_review: what still needs a person's check."""
     reviews = load_reviews()
     cqc_cols = [c for c in leads.columns if c.startswith("cqc_")]
+    repd_cols = [c for c in leads.columns if c.startswith("repd_")]
     flags = []
     for i, r in leads.iterrows():
         items = []
@@ -146,6 +220,14 @@ def review_flags(leads):
                 leads.loc[i, "cqc_match"] = f"name, confirmed by {rv[1]}"
             else:
                 items.append(f"CQC matched by provider name ({r.get('cqc_providers')})")
+        if isinstance(r.get("repd_match"), str) and r["repd_match"].startswith("name"):
+            rv = review_of(reviews, r["company_name"], "UK REPD")
+            if rv and rv[0] == "rejected":
+                leads.loc[i, repd_cols] = None
+            elif rv and rv[0] == "confirmed":
+                leads.loc[i, "repd_match"] = f"name, confirmed by {rv[1]}"
+            else:
+                items.append(f"REPD matched by operator name ({r.get('repd_operators')})")
         if isinstance(r.get("_contract_review"), str):
             items.append(r["_contract_review"])
         flags.append("; ".join(items) or None)
@@ -154,21 +236,35 @@ def review_flags(leads):
 
 
 def add_subsectors(leads):
-    """Sub-sector(s) from CQC service types (when matched), else from the activity codes. See L.subsectors."""
+    """Sub-sector(s) from source_roles (e.g. Clients Overview), else CQC service types, else activity codes or website."""
     subs, basis = [], []
     for r in leads.itertuples():
         rules = L.subsectors.get(r.lead_list, {})
+        sr = getattr(r, "source_roles", None)
+        sr_set = {x.strip().lower() for x in str(sr).split(";") if x.strip()} if isinstance(sr, str) and sr else set()
+        if sr_set and any("source_role" in v for v in rules.values()):
+            found = [k for k, v in rules.items()
+                     if v.get("source_role") and any(x.lower() in sr_set for x in (v["source_role"] if isinstance(v["source_role"], (set, list)) else [v["source_role"]]))]
+            if found:
+                subs.append("; ".join(found)); basis.append("Clients Overview"); continue
         st = getattr(r, "cqc_service_types", None)
         st = st if isinstance(st, str) else ""
         if st and any("cqc" in v for v in rules.values()):
             found = [k for k, v in rules.items() if v.get("cqc") and re.search(v["cqc"], st, re.I)]
             if found:
                 subs.append("; ".join(found)); basis.append("CQC service types"); continue
-        sic, naics = [c[:4] for c in _codes(r.sic_us)], [c[:4] for c in _codes(r.naics)]
+        sic, naics = [c[:4] for c in _codes(getattr(r, "sic_us", None))], [c[:4] for c in _codes(getattr(r, "naics", None))]
         uk = re.findall(r"\b(\d{5})\b", str(getattr(r, "uk_sic", "") or ""))
-        found = [k for k, v in rules.items() if set(sic) & v["sic"] or set(naics) & v["naics"]
-                 or any(u.startswith(tuple(v["uk"])) for u in uk)]
-        subs.append("; ".join(found) or None); basis.append("activity codes" if found else None)
+        found = [k for k, v in rules.items() if set(sic) & v.get("sic", set()) or set(naics) & v.get("naics", set())
+                 or (v.get("uk") and any(u.startswith(tuple(v["uk"])) for u in uk))]
+        if found:
+            subs.append("; ".join(found)); basis.append("activity codes"); continue
+        sl = str(getattr(r, "service_lines", "") or "")
+        if sl and any("website" in v for v in rules.values()):
+            found = [k for k, v in rules.items() if v.get("website") and re.search(v["website"], sl, re.I)]
+            if found:
+                subs.append("; ".join(found)); basis.append("website"); continue
+        subs.append(None); basis.append(None)
     leads["sub_sectors"], leads["sub_sector_basis"] = subs, basis
     return leads
 
@@ -182,7 +278,7 @@ def add_ownership(leads, ev, as_of):
             "charity_number", "charity_name", "charity_status", "charity_income", "charity_match", "charity_note"]
     if L.ownership.exists():
         o = pd.read_csv(L.ownership, dtype=str, keep_default_na=False, na_values=[""])
-        o["account_id"] = "AP-" + o.pop("company_id").str.replace("^apollo-", "", regex=True)
+        o["account_id"] = series_to_account_id(o.pop("company_id"), L)
         o["group_companies"] = pd.to_numeric(o["group_companies"], errors="coerce")
         leads = leads.merge(o[["account_id"] + [c for c in cols if c in o.columns]], on="account_id", how="left")
     for c in cols:
@@ -199,9 +295,9 @@ def add_ownership(leads, ev, as_of):
             cls, evid = "Investor-backed", f"PE buyout in the news ({pe[r['account_id']]:%b %Y})" + ("" if blank(evid) else f"; register: {evid}")
         if not blank(r.get("parent_company")):
             if cls in ("Unknown", "Not checked"):
-                cls, evid = "Part of a corporate group", f"Apollo names a parent: {r['parent_company']}" + ("" if blank(evid) else f"; {evid}")
+                cls, evid = "Part of a corporate group", f"{L.source_label} names a parent: {r['parent_company']}" + ("" if blank(evid) else f"; {evid}")
             elif cls in OWNERSHIP_PRIVATE:
-                notes.append(f"Apollo names a parent ({r['parent_company']}) but Companies House shows individuals at the top")
+                notes.append(f"{L.source_label} names a parent ({r['parent_company']}) but Companies House shows individuals at the top")
         if r["account_id"] in ma.index and cls in OWNERSHIP_PRIVATE:
             notes.append(f"M&A in the news ({ma[r['account_id']]:%b %Y}): check who bought whom; the owner may have changed")
         if not blank(r.get("charity_note")):
@@ -291,7 +387,7 @@ def load_officers():
     if not L.officers.exists():
         return {}
     o = pd.read_csv(L.officers, dtype=str, keep_default_na=False)
-    o["account_id"] = "AP-" + o["company_id"].str.replace("^apollo-", "", regex=True)
+    o["account_id"] = series_to_account_id(o["company_id"], L)
     rank = lambda r: OFFICER_ORDER.index(r) if r in OFFICER_ORDER else len(OFFICER_ORDER)
     out = {}
     for r in o.itertuples():
@@ -333,3 +429,109 @@ def owners_export(leads, as_of):
     path = L.owners_csv(as_of)
     out.to_csv(path, index=False, encoding="utf-8-sig")
     return path, len(out)
+
+
+def add_officer_appointments(leads, ev, as_of, days=180):
+    """Recent director/partner appointments from Companies House officers.csv (last 180 days, excluding companies
+    incorporated within the last year). Surfaced as a chip on every lead; when L.score_officer_appointments is True
+    and the company has 2+ current officers, also emits a Leadership change register event (scored at 0.5x)."""
+    officers = load_officers()
+    if not officers:
+        leads["recent_director_appointments"] = None
+        leads["recent_director_date"] = pd.NaT
+        return leads, ev
+    cutoff = (as_of - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
+    inc_cutoff = (as_of - pd.Timedelta(days=365)).strftime("%Y-%m-%d")
+    appts, dates, new_ev = [], [], []
+    for r in leads.itertuples():
+        offs = officers.get(r.account_id, {})
+        reg_on = str(getattr(r, "registered_on", "") or "")[:10]
+        if not offs or (reg_on and reg_on >= inc_cutoff):
+            appts.append(None); dates.append(pd.NaT); continue
+        recent = [x for x in offs.values()
+                  if x.get("role") in ("director", "llp designated member", "llp member")
+                  and x.get("appointed") and x["appointed"] >= cutoff]
+        if not recent:
+            appts.append(None); dates.append(pd.NaT); continue
+        recent.sort(key=lambda x: x["appointed"], reverse=True)
+        newest = recent[0]
+        names_txt = "; ".join(f"{x['name']} ({x['role']}, {x['appointed']})" for x in recent[:3])
+        appts.append(names_txt)
+        dt_val = pd.to_datetime(newest["appointed"], errors="coerce")
+        dates.append(dt_val)
+        if L.score_officer_appointments and len(offs) >= 2 and not pd.isna(dt_val):
+            num = getattr(r, "ownership_number", None) or getattr(r, "company_number", None) or ""
+            url = f"https://find-and-update.company-information.service.gov.uk/company/{num}/officers" if isinstance(num, str) and num else ""
+            headline = f"New {newest['role']} appointed: {newest['name']}" + (f" (+{len(recent) - 1} more)" if len(recent) > 1 else "")
+            new_ev.append({
+                "account_id": r.account_id, "published_at": newest["appointed"], "published": dt_val,
+                "category": "Leadership change", "event_confidence": "from Companies House officers",
+                "title": headline, "url": url, "publisher": "Companies House", "source": "officers", "match": "company number",
+            })
+            # Also update lead's top news_signal if stronger (at 0.5x factor)
+            from .events import _strength
+            cur = _strength(leads.at[r.Index, "news_signal"], leads.at[r.Index, "news_strength_factor"], leads.at[r.Index, "news_signal_date"], as_of)
+            if _strength("Leadership change", 0.5, dt_val, as_of) > cur:
+                leads.loc[r.Index, ["news_signal", "news_signal_date", "signal_confidence", "news_strength_factor", "news_from",
+                                    "news_headline", "news_url", "news_publisher", "event_labelled_by", "event_detail"]] = \
+                    ["Leadership change", dt_val, "register", 0.5, "register", headline, url, "Companies House", "Companies House officers", newest["name"]]
+    leads["recent_director_appointments"] = appts
+    leads["recent_director_date"] = dates
+    if new_ev:
+        ev = pd.concat([ev, pd.DataFrame(new_ev)], ignore_index=True)
+    return leads, ev
+
+
+def add_buyer_fit(leads):
+    """Mid-market ICP / Buyer-Fit indicator (descriptive filter & badge; never changes the Priority Score).
+    Separates agile owner-managed mid-market buyers from enterprise/publicly-listed conglomerates, 1-person micro
+    practices, and dormant shell SPVs."""
+    fits, whys = [], []
+    for r in leads.itertuples():
+        dorm = bool(getattr(r, "uk_accounts_dormant", False))
+        acct_cat = str(getattr(r, "uk_accounts_category", "") or "").upper()
+        listed = bool(getattr(r, "is_publicly_listed", False))
+        own = str(getattr(r, "ownership", "") or "")
+        grp_n = getattr(r, "group_companies", None)
+        grp_n = 0 if blank(grp_n) else int(grp_n)
+        off_n = getattr(r, "officers_named", None)
+        off_n = 0 if blank(off_n) else int(off_n)
+        emp = getattr(r, "employee_count", None)
+        emp = None if blank(emp) else int(emp)
+        comp_type = str(getattr(r, "company_type", "") or "").lower()
+
+        if dorm:
+            fits.append("Dormant / shell"); whys.append("Companies House accounts marked dormant")
+        elif listed or "plc" in comp_type or (own == "Public body") or (own == "Part of a corporate group" and grp_n >= 25) or (emp is not None and emp >= 1000):
+            why = ("Publicly listed" if listed or "plc" in comp_type
+                   else "Public body" if own == "Public body"
+                   else f"Large corporate group ({grp_n} companies)" if grp_n >= 25
+                   else f"{emp:,} staff")
+            fits.append("Enterprise / listed"); whys.append(why)
+        elif ("MICRO" in acct_cat and off_n <= 1 and grp_n <= 1) or (emp is not None and emp <= 5 and grp_n <= 1):
+            why = "Micro-entity accounts (1 director)" if "MICRO" in acct_cat else f"Very small ({emp} staff)"
+            fits.append("Micro / sole practitioner"); whys.append(why)
+        elif own in OWNERSHIP_PRIVATE and ("SMALL" in acct_cat or "TOTAL EXEMPTION" in acct_cat or "MEDIUM" in acct_cat or "FULL" in acct_cat or off_n >= 2 or grp_n >= 2 or (emp is not None and 10 <= emp <= 500)):
+            bits = [own.lower()]
+            if acct_cat:
+                bits.append(acct_cat.lower() + " accounts")
+            elif emp is not None:
+                bits.append(f"{emp} staff")
+            if grp_n >= 3:
+                bits.append(f"{grp_n} group entities")
+            elif off_n >= 2:
+                bits.append(f"{off_n} directors")
+            fits.append("Mid-market target"); whys.append(", ".join(bits))
+        elif own in ("Investor-backed", "Part of a corporate group") and grp_n < 25:
+            fits.append("Group / investor-backed"); whys.append(f"{own}" + (f" ({grp_n} companies)" if grp_n >= 2 else ""))
+        elif "MICRO" in acct_cat:
+            fits.append("Micro / sole practitioner"); whys.append("Micro-entity accounts")
+        elif "SMALL" in acct_cat or "TOTAL EXEMPTION" in acct_cat or "MEDIUM" in acct_cat:
+            fits.append("Mid-market target"); whys.append(f"{acct_cat.lower()} accounts" + (f", {off_n} directors" if off_n >= 2 else ""))
+        elif own in OWNERSHIP_PRIVATE:
+            fits.append("Mid-market target"); whys.append(own.lower())
+        else:
+            fits.append("Unknown"); whys.append("Insufficient size/ownership data")
+    leads["buyer_fit"] = fits
+    leads["buyer_fit_why"] = whys
+    return leads

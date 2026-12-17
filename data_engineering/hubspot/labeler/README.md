@@ -15,7 +15,7 @@ Double-click `Label HubSpot data.cmd`. If you prefer the command line, run `pyth
 |---|---|---|
 | Client complaints | `Client complaints - validation sample.xlsx` | `complaints.py score --work <complaints_llm> --human <xlsx>` |
 | Staff mentions | `Staff mentions - validation sample.xlsx` | `staff_mentions.py --work <pipeline> --score` |
-| Thread labels | `Thread labels - validation sample.xlsx` | `validate.py score` |
+| Thread labels | `Thread labels - validation sample.xlsx` | `validate.py score --split test` |
 | Unmatched client domains | `Hubspot gaps readout.xlsx`, sheet `unmatched_domains` | `clients.py` reads `confirm_shortcode`. Then re-run the pipeline steps. |
 | Competitor flags (and any other thread review) | `Thread review - <name>.xlsx` | Read the review columns |
 
@@ -28,6 +28,8 @@ If a workbook doesn't exist yet, the home page shows the command that creates it
   - Backspace clears the outlined question's answer.
   - Enter or → goes to the next row, and ← goes back.
   - Shift+S skips a row. Skipped rows wait under the "Skipped" filter.
+- **Thread labels order:** the 162 `test`-split threads come first (rows 1–162), then the 204 `cal`-split threads. Finish the test rows first: they are the held-out gold set that `validate.py score --split test` reads.
+- **Subtopic in Thread labels:** the subtopic list shows only the subtopics of the main topic you picked (plus `other`). Changing the main topic clears a subtopic that no longer fits.
 - **Signals in Thread labels:** tick the signals the thread shows (keys 1–9), then press Enter. Every unticked signal is saved as N. Press 0 for "none of these".
 - **Shortcodes in Unmatched domains:**
   - Type a shortcode or a client name. The list suggests matches from MyStaff.

@@ -617,7 +617,9 @@ def client_status(j: pd.DataFrame) -> pd.Series:
 #   v2.1_utc        b279-b338  UTC times and time order, pasted Cloudstaff emails marked
 #   v2.2            b339-b368  notice_period_dispute, praise_target, two more reduce_reasons
 #   v2.3            b369-b442  signal_emails, reply-link message order (msg_order.py)
-#   v2.3_fulltext   group1 full relabels (fulltext.py g001-g211): v2.3 on every message in full
+#   v2.3_fulltext   group1 full relabels (fulltext.py g001-g090): v2.3 on every message in full
+#   v3.0_fulltext   brief v3 on full text (schema_version "v3.0"): group1 from g091 (label_source
+#                   fulltext_relabel) and the short_two_way threads s01.. (label_source fulltext_label)
 REGIMES = [(0, "v2.1_pre_b050"), (50, "v2.1_scrubbed"), (120, "v2.1_original"), (279, "v2.1_utc"),
            (339, "v2.2"), (369, "v2.3")]
 ORIGINAL_FROM = 120          # b000-b119 were read scrubbed
@@ -683,6 +685,27 @@ def apply_cp(out: Path, got: dict, source: dict) -> None:
 
 
 CP_SIGNALS = ["complaint", "praise"]
+FULLTEXT_SOURCES = ("fulltext_relabel", "fulltext_label")
+
+
+def v3_row(r: dict, old: dict | None) -> dict:
+    """A brief-v3 full-text record as a labels.parquet row. v3 fields as given (subtopic in v3 terms, plus
+    complaint_target / complaint_severity, schema_version "v3.0"); `evidence` = each signal's first
+    signal_emails quote. v3 never asks stage, outcome, suggested_topic or staff_involved: they come from the
+    main-run digest record when there is one (group1), else null / [] (short_two_way). staff_involved is
+    deterministic in v3 (staff_mentions.py) and outcome comes from ops data (PLAN.md)."""
+    old = old or {}
+    se = r.get("signal_emails") or {}
+    return {
+        "th": r["th"], "topic": r["topic"], "subtopic": r["subtopic"], "topic_2": r.get("topic_2"),
+        "suggested_topic": None, "stage": old.get("stage"), "outcome": old.get("outcome"),
+        "signals": list(r.get("signals") or []), "evidence": {k: v[0]["quote"] for k, v in se.items() if v},
+        "client_sentiment": r["client_sentiment"], "nature": r["nature"], "summary": r["summary"],
+        "confidence": r["confidence"], "staff_involved": list(old.get("staff_involved") or []),
+        "reduce_reason": r.get("reduce_reason"), "praise_target": r.get("praise_target"), "signal_emails": se,
+        "complaint_target": r.get("complaint_target"), "complaint_severity": r.get("complaint_severity"),
+        "schema_version": "v3.0",
+    }
 
 
 def provenance(out: Path, label_source: pd.Series) -> pd.DataFrame:
@@ -703,7 +726,7 @@ def provenance(out: Path, label_source: pd.Series) -> pd.DataFrame:
     pr = pd.DataFrame(index=idx)
     pr["batch"] = pd.Series(batch).reindex(idx)
     pr["batch_num"] = pr.batch.str[1:].astype("Int64")
-    ft = label_source.eq("fulltext_relabel")
+    ft = label_source.isin(FULLTEXT_SOURCES)
     starts, names = zip(*REGIMES)
     regime = pd.cut(pr.batch_num.astype(float), [*starts, np.inf], right=False, labels=names).astype(object)
     pr["brief_version"] = np.where(ft, "v2.3_fulltext", regime)
@@ -768,6 +791,7 @@ def freeze(args) -> None:
         "threads": len(l), "columns": list(l.columns),
         "brief_version": by("brief_version"), "batch_ranges": ranges, "input_mode": by("input_mode"),
         "label_source": by("label_source"), "client_status": by("client_status"),
+        "schema_version": by("schema_version") if "schema_version" in l else {"v2": len(l)},
         "has_notice_period_dispute": int(l.has_notice_period_dispute.sum()),
         "has_signal_emails": int(l.has_signal_emails.sum()),
         "reduce_reason_rechecked": int(l.reduce_reason_rechecked.sum()),
@@ -794,15 +818,19 @@ def merge(args) -> None:
     s = pd.read_parquet(out / "sample.parquet").set_index("thread_id")
     got, bad = read_labels(out / "out")
     # group1 full-text relabels (fulltext.py g001-g211, threads whose digest hid messages) replace the
-    # main-run record for that thread when their batch passes fulltext's check
+    # main-run record for that thread when their batch passes fulltext's check; from g091 they are brief v3
+    # (v3_row). short_two_way batches (s01..) are the first label of threads the main run never had.
     source = {th: "main_run" for th in got}
     if (out / "fulltext").exists():
         import fulltext
-        for name in sorted(n for n in fulltext.manifest() if n.startswith("g") and n != "g00"):
+        for name in sorted(n for n in fulltext.manifest() if n[0] in "gs" and n != "g00"):
             if (out / "fulltext" / "out" / f"{name}.jsonl").exists() and fulltext.check_batch(name)[0] == "done":
                 for r in fulltext.read_out(name):
-                    if r["th"] in got:
-                        got[r["th"]], source[r["th"]] = r, "fulltext_relabel"
+                    th = r["th"]
+                    if name.startswith("g") and th not in got:
+                        continue
+                    got[th] = v3_row(r, got.get(th)) if fulltext.is_v3(name) else r
+                    source[th] = "fulltext_relabel" if name.startswith("g") else "fulltext_label"
         print("label_source:", pd.Series(source).value_counts().to_dict())
         apply_cp(out, got, source)
     missing = sorted(set(s.index) - set(got))
@@ -888,6 +916,8 @@ def merge(args) -> None:
     if (out / "original").exists():      # the full run: record which labelling regime each row came from
         prov = provenance(out, j.label_source)
         j = j.drop(columns=[c for c in prov if c in j]).join(prov)
+        if "schema_version" in j:
+            j.loc[j.schema_version.eq("v3.0"), "brief_version"] = "v3.0_fulltext"
         print("brief_version:", j.brief_version.value_counts().sort_index().to_dict())
     j["client_status"] = client_status(j)
     print("client_status:", j.client_status.value_counts().to_dict())

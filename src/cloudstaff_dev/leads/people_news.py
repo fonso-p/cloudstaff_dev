@@ -323,7 +323,7 @@ def main(argv=None):
     for r in rows:
         if r.get("grade") == "Duplicate":
             continue
-        cid = "apollo-" + r["account_id"][3:]
+        cid = L.to_company_id(r["account_id"])
         names = [n for n in {r.get("company_name"), r.get("apollo_name"), r.get("registered_name")} if n]
         lead_domains = {r.get("website_domain"), r.get("email_domain")}
         pools = [(cid, False)]

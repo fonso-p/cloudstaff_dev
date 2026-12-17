@@ -244,12 +244,14 @@ the "new prospect" calls are on companies that were already clients (often a new
 
 The 19,907 labels come from several labelling regimes. Use these columns to mask what a regime never asked,
 or to compare regimes. `thread_sample.py freeze` snapshots the table (`work/datasets/labels_v1.parquet` plus
-`labels_v1.manifest.json`, 2026-12-15).
+`labels_v1.manifest.json`; re-frozen 2026-12-16 with 665 of 1,548 group1 threads relabelled).
 
 | Field | Meaning |
 |---|---|
 | batch, batch_num | Main-run batch (b000–b442) the thread was first labelled in |
-| brief_version | `v2.1_pre_b050` (b000–b049, scrubbed, old competitor wording), `v2.1_scrubbed` (b050–b119), `v2.1_original` (b120–b278, original text), `v2.1_utc` (b279–b338, UTC order, pasted emails marked), `v2.2` (b339–b368), `v2.3` (b369–b442, signal_emails, reply-link order), `v2.3_fulltext` (group1 full relabel) |
+| brief_version | `v2.1_pre_b050` (b000–b049, scrubbed, old competitor wording), `v2.1_scrubbed` (b050–b119), `v2.1_original` (b120–b278, original text), `v2.1_utc` (b279–b338, UTC order, pasted emails marked), `v2.2` (b339–b368), `v2.3` (b369–b442, signal_emails, reply-link order), `v2.3_fulltext` (group1 full relabel g001–g090), `v3.0_fulltext` (brief v3 on full text: group1 from g091, short_two_way s01–s35) |
+| label_source | `main_run`, `fulltext_relabel` (group1: replaces the main-run record), `fulltext_label` (short_two_way: the thread's first label) |
+| schema_version | `v3.0` on rows labelled on brief v3, else null (v2). On v3 rows `subtopic` is in v3 terms, `signals` may hold `churn_threat`, `complaint_target` / `complaint_severity` are set when complaint is, and `stage` / `outcome` / `staff_involved` come from the main-run digest record (group1) or are null / [] (short_two_way). `schema_v3.from_v2` passes these rows through unmasked |
 | input_mode | `scrubbed_digest`, `original_digest`, `fulltext` |
 | has_notice_period_dispute | The regime asked `notice_period_dispute` (b339+ or full-text relabel). Elsewhere treat the signal as unknown, not absent |
 | has_signal_emails | The record carries `signal_emails` (b369+ or full-text relabel) |

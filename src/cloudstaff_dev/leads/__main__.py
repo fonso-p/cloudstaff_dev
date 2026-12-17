@@ -32,6 +32,7 @@ def commands(lst: LeadList, download: bool) -> dict:
         "nlp": ["-m", SIG, "nlp", "run", "--db", db, "--scope", "company", "--stages", "entities,events"],
         "export": ["-m", SIG, "export", "--db", db, "--out", out, "--lookback-days", str(s.get("news_lookback_days", 365))],
         "cqc": ["-m", f"{SIG}.registers.cqc", "--list", name] + dl("cqc"),
+        "repd": ["-m", f"{SIG}.registers.repd", "--list", name] + dl("repd"),
         "contracts": ["-m", f"{SIG}.registers.contracts", "--list", name],
         "ownership": ["-m", f"{SIG}.registers.ownership", "--list", name] + dl("ownership"),
         "officers": ["-m", f"{SIG}.registers.officers", "--list", name],

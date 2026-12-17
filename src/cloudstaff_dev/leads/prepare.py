@@ -58,13 +58,30 @@ def main(argv=None):
     a.out = a.out or str(lst.work)
     a.overrides = a.overrides or str(lst.prepare_overrides)
 
-    files, rows = read_rows(a.inputs)
-    if not rows:
-        sys.exit("no rows read")
     overrides = {}
     if os.path.exists(a.overrides):
         with open(a.overrides, encoding="utf-8-sig", newline="") as fh:
             overrides = {r["company_name"].strip().lower(): r for r in csv.DictReader(fh) if r.get("company_name")}
+
+    if lst.source_format == "deal500_xlsx":
+        from .sources import prepare_deal500
+        companies, parent_list, msg, renamed = prepare_deal500(lst, a.inputs, overrides, a.lookback_days)
+        os.makedirs(a.out, exist_ok=True)
+        for fname, data in (("companies.csv", companies), ("parents.csv", parent_list)):
+            path = os.path.join(a.out, fname)
+            with open(path, "w", encoding="utf-8", newline="") as fh:
+                w = csv.DictWriter(fh, fieldnames=list(companies[0]))
+                w.writeheader()
+                w.writerows(data)
+        print(f"{msg} -> {a.out}")
+        if renamed:
+            print("names with 'Now' / 'formerly' (the old name is not searched; add it to overrides.csv aliases if wanted):")
+            print("\n".join(renamed))
+        return
+
+    files, rows = read_rows(a.inputs)
+    if not rows:
+        sys.exit("no rows read")
 
     by_co = defaultdict(list)
     for r in rows:

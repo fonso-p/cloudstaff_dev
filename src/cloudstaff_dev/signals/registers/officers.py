@@ -79,9 +79,9 @@ def person_name(api_name):
     return f"{first.strip()} {last.strip().title()}".strip()
 
 
-def lead_numbers(path=OWNERSHIP_CSV):
+def lead_numbers(path=None):
     """{company_number: [company_id, ...]} for every number ownership.py found."""
-    o = pd.read_csv(path, dtype=str, keep_default_na=False)
+    o = pd.read_csv(path or OWNERSHIP_CSV, dtype=str, keep_default_na=False)
     out = {}
     for cid, nums in zip(o["company_id"], o["company_numbers"]):
         for n in filter(None, (x.strip() for x in nums.split(";"))):

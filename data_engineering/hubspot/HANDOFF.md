@@ -1,6 +1,6 @@
 # Handoff: HubSpot Email Analysis (Start Here)
 
-*Updated 2026-12-16. Lean codebase & environment reference for any new session.*
+*Updated 2026-12-17. Lean codebase & environment reference for any new session.*
 
 - **Active roadmap, Schema v3 rules, and checklist:** read **[`PLAN.md`](PLAN.md)** first.
 - **Data dictionary (`labels.parquet`):** [`LABEL_CATALOG.md`](LABEL_CATALOG.md).
@@ -10,9 +10,41 @@
 
 ---
 
+## Top Priority: Open Items (2026-12-17)
+
+**Items 1 & 2 applied and restaged (2026-12-17).** Unlabelled queues (`g111–g211`, 101 batches / 733 threads, and `s01–s35`, 35 batches / 2,070 threads) are restaged on the tightened `brief_v3.md` and fixed sender labels, so waves can resume.
+
+**Where labelling stands:** group1 full-text relabel done through g110 (110/211 batches). g091–g110 (150 threads) are on brief v3 (`schema_version` v3.0 in `labels.parquet`), of which **128 threads** (all 20 batches: 19 `severe_escalation` + 124 with flipped `party`, 15 overlap) were affected by Items 1–2 and should be relabelled. Left: g111–g211 (101 batches) and short_two_way s01–s35 (35 batches, 2,070 threads), all restaged on updated brief v3. Queues and commands: [`FULL_RUN.md`](FULL_RUN.md) "Run the next wave".
+
+### 1. [DONE 2026-12-17] Tighten the `complaint_severity` rubric (`schema_v3.py` `COMPLAINT_SEVERITY` + `brief_v3`)
+
+- **Applied:** tightened `COMPLAINT_SEVERITY` and added examples per side in `schema_v3.py` (`brief_v3`):
+  - `severe_escalation`: management/director escalation; explicit compensation demand for a failure or disputed charge (excluding polite inquiries about routine credits/proration); account/contract/hiring threat; or chasing the same issue at least twice (3+ client messages) with no real answer in between, or chasing for weeks/months.
+  - `routine_friction`: one or two answered follow-ups, frustrated wording alone, issue fixed after normal back-and-forth, past problem mentioned in passing, polite credit/proration inquiry, prospect negotiating terms, or urgency alone.
+- **Restaged:** `fulltext.py restage --kind group1` (101 batches) and `--kind short` (35 batches).
+
+### 2. [DONE 2026-12-17] Fix sender labels on messages with no recorded sender (`signals.py`)
+
+- **Applied in `signals.py` only** (keeping `threads.py` untouched so `mkey`, `thread_id`, and `thread_keys.parquet` stay 100% stable):
+  - Added `_infer_nosender_party()` for `from_email.isna()` messages: (1) Outlook external-sender banner (`don't often get email from <addr>`) resolved via `dmap`/roster (recovered **3,400** exact `client` messages); (2) exact sign-off email matching (`cs_staff` > thread `client` > Cloudstaff signature, stripping inline `@-mentions` and URLs); (3) known thread `cs_staff` / `client` full name in the last 10 non-empty lines; (4) fixed the dead `side == "external?"` → `client?` rule in client threads (**18,584** `client?`, up from 0; **2,019** no-sender `cs_staff` prevented from polluting `client?`).
+- **Pipeline rebuilt & restaged:** `signals.py`, `catalog.py` (`worthwhile` 18,551, `short_two_way` 4,131), `followup.py` (2,345 unanswered), `client_context.py` (19,907 causal), `staff_mentions.py` (140,663 matches), and `fulltext.py restage` for both `group1` and `short`.
+- **Remaining follow-ups from Items 1–2:**
+  - **Relabel affected `g091–g110` rows:** 128 of 150 threads (19 `severe_escalation`, 124 with `party` flips / 493 flipped messages, 15 overlap; spans `g091–g110`).
+  - **Separate, smaller case (unmatched domains):** 48 unmatched domains in 49 threads (e.g. th 114355, client CEO on `group48.com.au` vs `vimwood.com.au`). Confirm via `confirm_shortcode` in `Hubspot gaps readout.xlsx` (`FULL_RUN.md` "When the user confirms unmatched domains").
+
+### 3. `train_v1` & `work/features/` rebuild (pending)
+
+- **Status:** `labels_v1` was re-frozen 2026-12-16 (665 of 1,548 group1 relabelled). The `train_v1` rebuild (`models/build_training_table.py --force`) has not completed:
+  - the first run exited with code 4 and no traceback during "building full texts";
+  - a re-run on 2026-12-17 was still in that step at handoff.
+  - `train_v1.parquet` is still the 2026-12-16 10:03 build.
+- **Next step:** after relabelling the affected `g091–g110` rows (and merging/re-freezing `labels_v1`), rebuild `train_v1.parquet` with `-X faulthandler` (recording exit code / checking memory if it dies again) and rebuild `work/features/` (`build_features.py`).
+
+---
+
 ## Current State Snapshot (2026-12-16)
 
-- **2026 LLM run complete:** All 443 batches (19,907 threads, 0 invalid), `cp` full-text backfill complete (with 26 of 85 `cp_praise` additions overridden after spot-check), `group1` full-text relabels logged through `g090` (90/211 batches; `labels_v1.parquet` frozen at `g001–g070`, 505/1,548).
+- **2026 LLM run complete:** All 443 batches (19,907 threads, 0 invalid), `cp` full-text backfill complete (with 26 of 85 `cp_praise` additions overridden after spot-check), `group1` full-text relabels logged through `g110` (110/211 batches; g091+ on brief v3; `labels_v1.parquet` re-frozen 2026-12-16 at 665/1,548). See "Top Priority" above.
 - **P0 Audit Fixes Done (2026-12-16):**
   - **Strictly causal `client_context.py`:** Default `causal=True` removes future engagement lookahead (`prospect_at_time` / `boomerang_inactive` / `days_to_first_start`; `--retrospective` opt-in for offline cohorts). Rebuilt causal `client_context.parquet`, `train_v1.parquet` (0 `FIRST_STAFF_START_IN_DAYS` headers, 0 lookahead columns), `work/features/*` (also filtering `competitor_or_insourcing` / `churn_threat` alerts to `existing_client`), and `Thread labels - validation sample.xlsx` (`test`-split threads ordered first).
   - **Exact-UTC `pos == 0` fix (`threads.py` + `signals.py`):** Preserves `sent_is_utc=True` from `raw_emails.parquet` through `utc_by_mkey()` for 2021–2025 CSV/API backfill.

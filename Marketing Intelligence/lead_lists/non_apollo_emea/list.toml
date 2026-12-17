@@ -1,0 +1,120 @@
+# Non-Apollo EMEA Lead Grades (Deal 500 3.xlsx: EMEA Renewable Energy + UK Accountancy).
+# Run end to end: python -m cloudstaff_dev.leads run non_apollo_emea
+
+name = "non_apollo_emea"
+title = "Non Apollo EMEA Lead Grades"       # dashboard title -> dashboards/Non_Apollo_EMEA_Lead_Grades/
+subtitle = "Non-Apollo EMEA list (Deal 500) · Renewable Energy & Accountancy"
+source = "Deal 500 spreadsheet + News Scraper + UK Registers"
+source_format = "deal500_xlsx"
+source_label = "Deal 500"
+id_prefix = "lead-"
+account_prefix = "LD-"
+inputs = "non_apollo/emea"                  # <MI>/inputs/non_apollo/emea/*.xlsx
+
+steps = ["prepare", "filings", "news", "jobs", "parents", "nlp", "export", "repd", "contracts", "ownership", "officers",
+         "grade", "build"]
+registers = "uk"
+news_lookback_days = 365
+
+# ---------------------------------------------------------------- who works it, fit & prioritization settings
+team = "BDM Marketing"
+fit_country = "Unknown"                     # industry + size profile (all countries), matching apollo_emea
+template = "lead_grades.html"
+size_from_uk_accounts = true                # map Companies House uk_accounts -> size band proxy for Fit (labelled clearly)
+score_officer_appointments = true           # score recent CH director/partner appointments (<=180d, multi-director firms, 0.5x)
+supplier_groups = ["Hospitality, Travel & Leisure", "Marketing, Media & Creative", "Retail & Consumer Goods"]
+
+[downloads]
+repd = true
+ownership = true
+
+[industry_aliases]
+"Renewable Energy" = "Energy & Environment"
+"Accountancy" = "Accounting"
+
+# ---------------------------------------------------------------- target markets
+
+[markets."EMEA Renewable Energy"]
+match_list = "renewable"
+industry_groups = ["Energy & Environment"]
+
+[markets."EMEA Renewable Energy".target_codes]
+sic = ["4911", "4931", "1623", "1731", "8711"]
+naics = ["2211", "2371", "2382", "5413"]
+uk = ["35", "42", "43", "71", "64", "70"]
+
+[markets."EMEA Renewable Energy".service_lines]
+"Solar PV" = "solar|photovoltaic|\\bpv\\b"
+"Wind energy" = "wind (farm|power|energy|turbine)|offshore wind|onshore wind"
+"Battery storage (BESS)" = "battery storage|energy storage|\\bbess\\b|grid[- ]scale storage"
+"EPC & installation" = "\\bepc\\b|turnkey|solar install|commercial solar|rooftop solar|utility[- ]scale"
+"O&M / asset management" = "\\bo&m\\b|o\\+m|operations? and maintenance|asset management|portfolio management"
+"Grid & power connections" = "grid connection|substation|high voltage|\\bhv\\b|\\bicp\\b|independent connection|transmission"
+"EV charging" = "\\bev\\b charg|electric vehicle charg|charge ?point"
+"Heat pumps / decarbonisation" = "heat pump|decarbonis|net zero|energy efficiency|clean energy"
+"Hydro / biomass / biogas" = "hydro(?:power|electric)|biomass|biogas|anaerobic digestion"
+"Project finance / investment" = "renewable (fund|invest|capital)|infrastructure fund|clean energy invest|\\bppa\\b|power purchase"
+
+[markets."EMEA Renewable Energy".subsectors."Developers"]
+source_role = ["Developers"]
+uk = ["35110", "35140"]
+pitch = "project coordination, planning & land-rights admin, GIS/CAD support, SPV bookkeeping and accounting"
+
+[markets."EMEA Renewable Energy".subsectors."EPC - Utility"]
+source_role = ["EPC - Utility"]
+uk = ["42220"]
+pitch = "estimating & bid support, CAD/electrical design support, procurement admin, O&M scheduling, H&S compliance docs"
+
+[markets."EMEA Renewable Energy".subsectors."EPC - C&I"]
+source_role = ["EPC - C&I"]
+uk = ["43210", "43220"]
+pitch = "quote & proposal admin, CAD/solar layout design, DNO/G99 application paperwork, installation scheduling, customer support"
+
+[markets."EMEA Renewable Energy".subsectors."Investors"]
+source_role = ["Investors"]
+uk = ["6430", "6499", "6630"]
+pitch = "fund & SPV accounting, portfolio data reporting, investor relations admin, ESG & compliance tracking"
+
+[markets."EMEA Renewable Energy".subsectors."Consultancies"]
+source_role = ["Consultancies"]
+uk = ["7112", "7022", "7490"]
+pitch = "technical report formatting, data & GIS analysis, bid/tender coordination, project controls admin"
+
+[markets."UK Accountancy"]
+match_list = "accountan"
+industry_groups = ["Accounting"]
+
+[markets."UK Accountancy".target_codes]
+sic = ["8721"]
+naics = ["5412"]
+uk = ["692"]
+
+[markets."UK Accountancy".service_lines]
+"Bookkeeping & cloud accounting" = "bookkeep|cloud account|xero|quickbooks|freeagent|sage|dext"
+"Tax & self-assessment" = "tax (return|advis|planning|complian)|self[- ]assessment|corporation tax|inheritance tax"
+"R&D tax relief" = "r&d tax|research and development tax"
+"Audit & assurance" = "\\baudit\\b|assurance|statutory audit"
+"Payroll & CIS" = "payroll|\\bcis\\b|auto[- ]enrolment|p11d"
+"VAT & MTD" = "\\bvat\\b|making tax digital|\\bmtd\\b"
+"Management accounts / Virtual FD" = "management account|virtual fd|fractional cfo|outsourced finance|cash ?flow forecast"
+"Company secretarial" = "company secretarial|company formation|confirmation statement"
+"Corporate finance / advisory" = "corporate finance|business advisory|mergers|acquisitions|valuations"
+
+[markets."UK Accountancy".subsectors."Chartered / full-service practice"]
+uk = ["69201"]
+website = "Tax & self-assessment|Audit & assurance|Management accounts"
+pitch = "offshore senior & junior accountants, year-end accounts preparation, corporation tax compliance, client onboarding"
+
+[markets."UK Accountancy".subsectors."Bookkeeping & cloud accounting"]
+uk = ["69202"]
+website = "Bookkeeping & cloud accounting|VAT & MTD"
+pitch = "Xero/QuickBooks bookkeeping, bank reconciliations, VAT returns, AP/AR processing, Dext receipt coding"
+
+[markets."UK Accountancy".subsectors."Tax & advisory"]
+uk = ["69203"]
+website = "Tax & self-assessment|R&D tax relief|Corporate finance"
+pitch = "self-assessment tax prep, R&D tax credit documentation, tax compliance admin, client query support"
+
+[markets."UK Accountancy".subsectors."Payroll & CIS"]
+website = "Payroll & CIS"
+pitch = "weekly/monthly payroll processing, CIS returns, pension auto-enrolment admin, RTI submissions"
