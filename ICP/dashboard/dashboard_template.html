@@ -1,0 +1,1514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<!-- Fonts, icons and Chart.js load from CDNs. No data is sent anywhere: the data is embedded below. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&family=Manrope:wght@400;500;600;700&family=Chivo+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+/* ---- Cloudstaff Design System tokens (assets/tokens.css, inlined at build time) ---- */
+/*__TOKENS__*/
+
+/* ---- Dashboard layout (uses design-system tokens only) ---- */
+*{box-sizing:border-box}
+body{margin:0;background:var(--color-surface-page);color:var(--color-text-base-primary);font-family:var(--font-family-body);font-size:var(--font-size-sm)}
+h1,h2,h3{font-family:var(--font-family-heading);margin:0}
+.mono,.num{font-family:var(--font-family-mono)}
+.shell{display:grid;grid-template-columns:16rem minmax(0,1fr);min-height:100vh}
+/* sidebar */
+.side{background:var(--color-surface-primary);border-right:1px solid var(--border-color-default);padding:var(--component-card-padding);position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column;gap:var(--component-tile-padding)}
+.brand{display:flex;flex-direction:column;gap:4px;padding-bottom:var(--component-tile-padding)}
+.brand svg{width:150px;height:auto}
+.brand small{color:var(--color-text-base-muted)}
+.nav-label{font-family:var(--font-family-mono);font-size:var(--font-size-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--color-text-base-muted);margin:8px 0 4px}
+.nav a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:var(--radius-lg);color:var(--color-text-base-primary);text-decoration:none;font-weight:var(--font-weight-medium);cursor:pointer}
+.nav a i{width:18px;text-align:center;color:var(--color-text-base-secondary)}
+.nav a:hover{background:var(--color-surface-secondary)}
+.nav a.active{background:var(--color-brand-primary-soft);color:var(--color-brand-primary-strong)}
+.nav a.active i{color:var(--color-brand-primary-strong)}
+.side-box{border:1px solid var(--border-color-default);border-radius:var(--radius-xl);padding:var(--component-tile-padding);display:flex;flex-direction:column;gap:8px}
+.btn{display:flex;align-items:center;gap:8px;border:0;border-radius:var(--radius-lg);padding:10px 12px;font:inherit;font-weight:var(--font-weight-semibold);cursor:pointer}
+.btn-teal{background:var(--color-feature-01-soft);color:var(--color-brand-secondary-strong)}
+.btn-blue{background:var(--color-brand-primary-soft);color:var(--color-brand-primary-strong)}
+.side-foot{margin-top:auto;color:var(--color-text-base-muted);font-size:var(--font-size-xs)}
+/* main */
+.main{padding:var(--component-pane-padding);min-width:0}
+.topbar{display:flex;align-items:center;gap:16px;padding-bottom:var(--component-card-padding);border-bottom:1px solid var(--border-color-default);margin-bottom:var(--component-card-padding)}
+.crumbs{color:var(--color-text-base-muted);font-size:var(--font-size-md)}
+.crumbs b{color:var(--color-text-base-primary)}
+.topbar .grow{flex:1}
+.chip{display:flex;align-items:center;gap:8px;font-weight:var(--font-weight-semibold)}
+.chip i{color:var(--color-brand-primary)}
+.search{display:flex;align-items:center;gap:8px;border:1px solid var(--border-color-default);border-radius:var(--radius-lg);padding:8px 12px;background:var(--color-surface-primary);min-width:240px}
+.search input{border:0;outline:0;font:inherit;width:100%;background:transparent}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:var(--component-tile-padding);flex-wrap:wrap}
+.page-head h1{font-size:var(--font-size-3xl)}
+.page-head p{margin:6px 0 0;color:var(--color-text-base-secondary);font-size:var(--font-size-md)}
+/* filters */
+.filters{display:flex;flex-direction:column;gap:10px;background:var(--color-surface-primary);border:1px solid var(--border-color-default);border-radius:var(--radius-xl);padding:var(--component-tile-padding);margin-bottom:var(--component-card-padding);box-shadow:var(--shadow-sm)}
+.filters label{display:flex;flex-direction:column;gap:4px;font-size:var(--font-size-xs);color:var(--color-text-base-muted);font-weight:var(--font-weight-semibold)}
+.filters select{font:inherit;color:var(--color-text-base-primary);border:1px solid var(--border-color-default);border-radius:var(--radius-md);padding:7px 10px;background:var(--color-surface-primary);min-width:130px;max-width:220px}
+.filters .reset{align-self:flex-end}
+.frow{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.frow + .frow{border-top:1px solid var(--border-color-default);padding-top:10px}
+.frow-label{width:100%;font-family:var(--font-family-mono);font-size:var(--font-size-2xs);text-transform:uppercase;letter-spacing:.08em;color:var(--color-brand-primary-strong);font-weight:var(--font-weight-semibold)}
+.frow-note{font-size:var(--font-size-xs);color:var(--color-text-base-muted)}
+.frow-note:empty{display:none}
+/* KPI tiles */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--component-tile-padding);margin-bottom:var(--component-card-padding)}
+.kpi{border-radius:var(--radius-xl);padding:var(--component-tile-padding);display:flex;flex-direction:column;gap:10px}
+.kpi-top{display:flex;align-items:center;gap:10px;font-weight:var(--font-weight-semibold);font-size:var(--font-size-sm);line-height:1.3}
+.kpi-icon{width:40px;height:40px;border-radius:var(--radius-lg);display:grid;place-items:center;color:var(--color-surface-primary);flex:none}
+.kpi-value{font-family:var(--font-family-heading);font-size:var(--font-size-3xl);font-weight:var(--font-weight-bold)}
+.kpi-sub{color:var(--color-text-base-secondary);font-size:var(--font-size-xs)}
+.k-blue{background:var(--color-brand-primary-soft)} .k-blue .kpi-icon{background:var(--color-brand-primary)}
+.k-teal{background:var(--color-feature-01-soft)} .k-teal .kpi-icon{background:var(--color-feature-01)}
+.k-yellow{background:var(--color-feature-02-soft)} .k-yellow .kpi-icon{background:var(--color-feature-02)}
+.k-pink{background:var(--color-feature-03-soft)} .k-pink .kpi-icon{background:var(--color-feature-03)}
+.k-purple{background:var(--color-feature-05-soft)} .k-purple .kpi-icon{background:var(--color-feature-05)}
+.k-indigo{background:var(--color-feature-04-soft)} .k-indigo .kpi-icon{background:var(--color-feature-04)}
+/* cards */
+.grid{display:grid;gap:var(--component-card-padding);margin-bottom:var(--component-card-padding);align-items:start}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:3fr 2fr}
+.card{background:var(--color-surface-primary);border:1px solid var(--border-color-default);border-radius:var(--radius-xl);box-shadow:var(--shadow-sm);overflow:hidden;min-width:0}
+.page > .card{margin-bottom:var(--component-card-padding)}
+.card-head{background:var(--color-brand-primary-strong);color:var(--color-surface-primary);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px var(--component-card-padding)}
+.card-head h3{font-size:var(--font-size-md);font-weight:var(--font-weight-bold);line-height:1.3}
+.card-head span{opacity:.9;font-size:var(--font-size-xs);text-align:right;flex:0 1 auto;max-width:45%}
+.card-body{padding:var(--component-card-padding)}
+.chart{position:relative;height:300px}
+.chart.tall{height:380px}
+.note{color:var(--color-text-base-muted);font-size:var(--font-size-xs);margin-top:10px;line-height:1.5}
+.warn{background:var(--color-feature-02-soft);border-radius:var(--radius-lg);padding:10px 14px;margin:0 0 var(--component-tile-padding);font-size:var(--font-size-xs);line-height:1.5}
+.warn i{color:var(--color-feature-07)}
+.info{background:var(--color-brand-primary-soft);border-radius:var(--radius-lg);padding:10px 14px;margin:0 0 var(--component-tile-padding);line-height:1.5}
+/* tables */
+.tbl-wrap{overflow:auto;max-height:560px}
+table{border-collapse:collapse;width:100%;font-size:var(--font-size-xs)}
+th{position:sticky;top:0;background:var(--color-surface-primary);color:var(--color-brand-primary-strong);text-align:left;font-weight:var(--font-weight-bold);padding:10px;border-bottom:2px solid var(--border-color-default);white-space:nowrap;cursor:default}
+th.sort{cursor:pointer} th.sort:hover{text-decoration:underline}
+td{padding:8px 10px;border-bottom:1px solid var(--border-color-default);vertical-align:top}
+td.n,th.n{text-align:right}
+td.n{font-family:var(--font-family-mono)}
+tr.small td{color:var(--color-text-base-muted)}
+.nowrap td{white-space:nowrap}
+.wrap-col{white-space:normal;min-width:220px;max-width:340px}
+.sticky1 td:first-child,.sticky1 th:first-child{position:sticky;left:0;background:var(--color-surface-primary);min-width:170px;max-width:220px;overflow:hidden;text-overflow:ellipsis;z-index:1;box-shadow:inset -1px 0 0 var(--border-color-default)}
+.sticky1 th:first-child{z-index:2}
+.badge{display:inline-block;padding:2px 8px;border-radius:var(--radius-pill);font-size:var(--font-size-2xs);font-weight:var(--font-weight-semibold);white-space:nowrap}
+.b-ok{background:var(--color-feature-01-soft);color:var(--color-brand-secondary-strong)}
+.b-warn{background:var(--color-feature-02-soft);color:var(--color-text-base-primary)}
+.b-no{background:var(--color-surface-secondary);color:var(--color-text-base-secondary)}
+.b-blue{background:var(--color-brand-primary-soft);color:var(--color-brand-primary-strong)}
+.tools{display:flex;gap:12px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.tools input:not([type="checkbox"]){font:inherit;border:1px solid var(--border-color-default);border-radius:var(--radius-md);padding:7px 10px;min-width:240px}
+.tools input[type="checkbox"]{width:auto;min-width:0;margin:0;cursor:pointer}
+.tools select{font:inherit;border:1px solid var(--border-color-default);border-radius:var(--radius-md);padding:6px 8px;background:var(--color-surface-primary)}
+.tools label.chk{display:flex;align-items:center;gap:6px;font-size:var(--font-size-xs);color:var(--color-text-base-secondary);cursor:pointer}
+/* stats blocks */
+.stat{border:1px solid var(--border-color-default);border-radius:var(--radius-lg);padding:var(--component-tile-padding);margin-bottom:12px}
+.stat h4{margin:0 0 6px;font-family:var(--font-family-heading)}
+.stat .reading{font-size:var(--font-size-md);font-weight:var(--font-weight-semibold);margin:6px 0}
+.page{display:none}
+.page.show{display:block}
+ul.rules{margin:0;padding-left:18px;line-height:1.7}
+/* "Numbers behind this chart" */
+details.chart-data{margin-top:12px;border-top:1px solid var(--border-color-default);padding-top:8px}
+details.chart-data summary{cursor:pointer;font-weight:var(--font-weight-semibold);color:var(--color-brand-primary-strong);display:flex;align-items:center;gap:10px;font-size:var(--font-size-xs)}
+details.chart-data .tbl-wrap{max-height:260px;margin-top:8px}
+.btn-mini{border:0;border-radius:var(--radius-md);padding:3px 8px;font:inherit;font-size:var(--font-size-2xs);background:var(--color-feature-01-soft);color:var(--color-brand-secondary-strong);cursor:pointer}
+/* insight cards */
+.ins .card-body{display:flex;flex-direction:column;gap:8px}
+.ins h4{margin:0;font-family:var(--font-family-heading);font-size:var(--font-size-lg)}
+.ins p{margin:0;line-height:1.6}
+.ins-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ins-link{cursor:pointer;color:var(--color-brand-primary-strong);font-size:var(--font-size-xs);font-weight:var(--font-weight-semibold)}
+/* ICP Playbook executive story & archetype cards */
+.story-banner{background:var(--color-surface-primary);border:2px solid var(--color-brand-primary);border-radius:var(--radius-xl);padding:var(--component-card-padding);margin-bottom:var(--component-card-padding);box-shadow:var(--shadow-sm)}
+.story-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;flex-wrap:wrap}
+.story-kicker{font-family:var(--font-family-mono);font-size:var(--font-size-2xs);text-transform:uppercase;letter-spacing:.08em;color:var(--color-brand-primary-strong);font-weight:var(--font-weight-bold)}
+.story-lead{font-family:var(--font-family-heading);font-size:var(--font-size-xl);line-height:1.45;color:var(--color-text-base-primary);margin:0 0 10px}
+.story-lead b{color:var(--color-brand-primary-strong)}
+.story-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:var(--font-size-xs);color:var(--color-text-base-secondary)}
+.story-examples{margin-top:12px;padding-top:10px;border-top:1px solid var(--border-color-default);display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:var(--font-size-xs)}
+.ex-pill{display:inline-flex;align-items:center;gap:6px;background:var(--color-surface-secondary);border:1px solid var(--border-color-default);border-radius:var(--radius-lg);padding:4px 10px;color:var(--color-text-base-primary)}
+.ex-pill strong{color:var(--color-brand-secondary-strong)}
+.arch-card .card-body{display:flex;flex-direction:column;gap:10px}
+.arch-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.arch-stat{font-family:var(--font-family-heading);font-size:var(--font-size-2xl);font-weight:var(--font-weight-bold);color:var(--color-brand-primary-strong)}
+.arch-lift{display:inline-block;padding:3px 9px;border-radius:var(--radius-pill);font-size:var(--font-size-xs);font-weight:var(--font-weight-bold);background:var(--color-feature-01-soft);color:var(--color-brand-secondary-strong)}
+.chip-row{display:flex;flex-wrap:wrap;gap:6px}
+.trait-chip{display:inline-block;padding:3px 9px;border-radius:var(--radius-pill);font-size:var(--font-size-2xs);font-weight:var(--font-weight-semibold);background:var(--color-brand-primary-soft);color:var(--color-brand-primary-strong)}
+.client-proof{background:var(--color-surface-page);border-radius:var(--radius-lg);padding:8px 10px;font-size:var(--font-size-xs);line-height:1.55}
+.client-proof-lbl{font-family:var(--font-family-mono);font-size:var(--font-size-2xs);text-transform:uppercase;letter-spacing:.06em;color:var(--color-text-base-muted);margin-bottom:4px;font-weight:var(--font-weight-semibold)}
+.arch-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
+.arch-actions .btn{padding:7px 11px;font-size:var(--font-size-xs)}
+/* KM heat-shaded summary cells */
+tr.base-row td{font-weight:var(--font-weight-bold);border-bottom:2px solid var(--color-brand-primary-strong);background:var(--color-brand-primary-soft)}
+td.heat-cell{text-align:right;font-family:var(--font-family-mono);font-weight:var(--font-weight-semibold)}
+@media (max-width:1100px){.g2,.g3{grid-template-columns:1fr}.shell{grid-template-columns:1fr}.side{position:static;height:auto}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- ================= sidebar ================= -->
+  <aside class="side">
+    <div class="brand"><!--__LOGO__--><small id="brandSub"></small></div>
+    <div class="nav-label">Workspace</div>
+    <nav class="nav">
+      <a data-page="playbook" class="active"><i class="fa-solid fa-book-open"></i>ICP Playbook</a>
+      <a data-page="matrix"><i class="fa-solid fa-table-cells"></i>Growth Matrix &amp; Combos</a>
+      <a data-page="overview"><i class="fa-solid fa-chart-column"></i>Overview</a>
+      <a data-page="insights"><i class="fa-solid fa-lightbulb"></i>Insights</a>
+      <a data-page="profile"><i class="fa-solid fa-sitemap"></i>ICP Profile</a>
+      <a data-page="winners"><i class="fa-solid fa-trophy"></i>Historical Winners</a>
+      <a data-page="lookalikes"><i class="fa-solid fa-bullseye"></i>Current Lookalikes</a>
+    </nav>
+    <div class="nav-label">Method</div>
+    <nav class="nav">
+      <a data-page="method"><i class="fa-solid fa-square-root-variable"></i>Stats &amp; method</a>
+      <a data-page="qa"><i class="fa-solid fa-clipboard-check"></i>QA &amp; data checks</a>
+    </nav>
+    <div class="side-box">
+      <div class="nav-label" style="margin:0"><i class="fa-solid fa-file-export"></i> Data</div>
+      <button class="btn btn-teal" id="btnCsvCohort"><i class="fa-solid fa-file-csv"></i>Export cohort (CSV)</button>
+      <button class="btn btn-blue" id="btnCsvLook"><i class="fa-solid fa-bullseye"></i>Export lookalikes (CSV)</button>
+    </div>
+    <div class="side-foot"><i class="fa-solid fa-database"></i> <span id="sourceTxt"></span><br>Data to <span id="extractTxt"></span> · Built <span id="builtTxt"></span></div>
+  </aside>
+
+  <!-- ================= main ================= -->
+  <main class="main">
+    <div class="topbar">
+      <div class="crumbs"><span id="crumbRoot"></span> &nbsp;<i class="fa-solid fa-chevron-right" style="font-size:10px"></i>&nbsp; <b id="crumbPage">ICP Playbook</b></div>
+      <div class="grow"></div>
+      <div class="chip"><i class="fa-regular fa-calendar"></i><span id="dateChip"></span></div>
+      <div class="search"><i class="fa-solid fa-magnifying-glass"></i><input id="topSearch" placeholder="Search current lookalikes"></div>
+    </div>
+    <div class="page-head">
+      <div><h1 id="pageTitle">ICP Playbook</h1><p id="pageSub"></p></div>
+    </div>
+
+    <!-- shared filter bar -->
+    <div class="filters" id="filters">
+      <div class="frow"><span class="frow-label">Which clients</span>
+        <label>Region<select id="fReg"></select></label>
+        <label>Custom Division<select id="fDiv"></select></label>
+        <label>Industry<select id="fInd"></select></label>
+        <label>Starting JP Title<select id="fTitle"></select></label>
+        <label>Company Size<select id="fSize"></select></label>
+        <button class="btn btn-blue reset" id="btnReset"><i class="fa-solid fa-rotate-left"></i>Reset</button>
+      </div>
+      <div class="frow" id="frowMeasure"><span class="frow-label">How growth is measured</span>
+        <label>Growth cohort<select id="fCohort">
+          <option value="1-3_5">1–3 seats → 5+ seats</option>
+          <option value="1-3_20">1–3 seats → 20+ seats</option>
+          <option value="5-9_20">5–9 seats → 20+ seats</option>
+        </select></label>
+        <label>Time horizon<select id="fHorizon">
+          <option value="6">Within 6 months</option>
+          <option value="12">Within 12 months</option>
+          <option value="18">Within 18 months</option>
+          <option value="24" selected>Within 24 months</option>
+        </select></label>
+      </div>
+      <div class="frow-note" id="filterNote"></div>
+    </div>
+
+    <!-- ================= ICP Playbook (Executive Marketing Story) ================= -->
+    <section class="page show" id="p-playbook">
+      <div class="story-banner">
+        <div class="story-top">
+          <span class="story-kicker"><i class="fa-solid fa-bullhorn"></i> Executive ICP Takeaway (Updates Live With Filters)</span>
+          <button class="btn-mini" id="btnCopyStory" type="button"><i class="fa-regular fa-copy"></i> Copy sentence</button>
+        </div>
+        <p class="story-lead" id="storyHeadline"></p>
+        <div class="story-meta" id="storyMeta"></div>
+        <div class="story-examples" id="storyExamples"></div>
+      </div>
+
+      <div class="grid g2" id="archGrid"></div>
+
+      <div class="grid g2">
+        <div class="card"><div class="card-head"><h3>What moves the needle? (All features compared)</h3><span>lift vs avg · teal = faster</span></div>
+          <div class="card-body"><div class="chart tall"><canvas id="cLadder"></canvas></div>
+            <div class="note">Top growth accelerators and slower expanders across Region, Division, Industry, JP Title, Starting Seats, and Researched Size (groups with n &ge; 20, or n &ge; 15 for JP Title). Size bands are measured against the researched-client average to avoid survivorship bias.</div></div></div>
+        <div class="card"><div class="card-head"><h3>Scale vs. Quality targeting quadrant</h3><span>bubble = active lookalikes</span></div>
+          <div class="card-body">
+            <div class="tools" style="margin-bottom:8px">
+              <label style="font-size:var(--font-size-xs);color:var(--color-text-base-muted);font-weight:600">Segment by&nbsp;
+                <select id="quadDim">
+                  <option value="custom_division">Custom Division (HubSpot)</option>
+                  <option value="industry_group">Industry Group</option>
+                  <option value="start_jp_category">Starting JP Category</option>
+                  <option value="start_jp_title_base">Starting JP Title Base</option>
+                </select>
+              </label>
+              <span class="note" style="margin:0">Teal = Double Down (High Rate + High Volume) · Blue = Emerging Gems</span>
+            </div>
+            <div class="chart tall"><canvas id="cQuadrant"></canvas></div>
+            <div class="note">X = historical eligible clients (n &ge; 15); Y = conversion rate (%); bubble size = current active clients in that segment. Hover any bubble for exact counts.</div></div></div>
+      </div>
+    </section>
+
+    <!-- ================= Growth Matrix & Multi-Feature Combos ================= -->
+    <section class="page" id="p-matrix">
+      <div class="info"><i class="fa-solid fa-table-cells"></i> Mirrors <b>SC_disengagement</b> (Kaplan-Meier growth &amp; retention matrix) and <b>Client Propensity Section 5</b> (multi-feature combinations, marginal growth drivers, and department expansion paths).</div>
+
+      <div class="card">
+        <div class="card-head"><h3>Kaplan-Meier Growth &amp; Retention Summary</h3><span>green = higher growth / retention · baseline pinned first</span></div>
+        <div class="card-body">
+          <div class="tools">
+            <label style="font-size:var(--font-size-xs);color:var(--color-text-base-muted);font-weight:600">Group by&nbsp;
+              <select id="kmDim">
+                <option value="Industry Group">Industry Group</option>
+                <option value="Custom Division (HubSpot)">Custom Division (HubSpot)</option>
+                <option value="Starting JP Category">Starting JP Category</option>
+                <option value="Country">Country</option>
+                <option value="Starting JP Title Base">Starting JP Title Base</option>
+              </select>
+            </label>
+            <button class="btn btn-teal" id="btnCsvKm"><i class="fa-solid fa-file-csv"></i>Export KM table (CSV)</button>
+            <span class="note" style="margin:0">Reach 5+ = KM cumulative % reaching 5+ seats; Retained = KM % not churned. "–" = &lt;15 clients observed that long.</span>
+          </div>
+          <div class="tbl-wrap nowrap sticky1" style="max-height:520px" id="tKmMatrix"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h3>Multi-Feature Combinations: Strong Growth Indicators vs. Normal</h3><span id="comboSub"></span></div>
+        <div class="card-body">
+          <div class="tools">
+            <input id="comboSearch" placeholder="Search features, division, industry, role, client">
+            <select id="comboCohort">
+              <option value="1-3 -> 5+">1–3 seats → 5+ seats (24m)</option>
+              <option value="5-9 -> 20+">5–9 seats → 20+ seats (24m)</option>
+            </select>
+            <select id="comboScope">
+              <option value="all">All combinations</option>
+              <option value="core">Core features only (no size)</option>
+              <option value="2way">2-feature pairs</option>
+              <option value="3way">3-feature triples</option>
+              <option value="size">With Company Size*</option>
+            </select>
+            <label class="chk"><input type="checkbox" id="comboNoSeats"> Exclude seat count</label>
+            <label class="chk"><input type="checkbox" id="comboSig" checked> Strong lift (&ge;1.3&times; or p&lt;0.05)</label>
+            <button class="btn btn-teal" id="btnCsvCombos"><i class="fa-solid fa-file-csv"></i>Export combos (CSV)</button>
+          </div>
+          <div class="tbl-wrap nowrap sticky1" style="max-height:520px" id="tCombos"></div>
+          <div class="note">*Size combinations are benchmarked strictly against the researched-client average to avoid survivorship bias. Click any column header to sort.</div>
+        </div>
+      </div>
+
+      <div class="grid g2">
+        <div class="card"><div class="card-head"><h3>Marginal growth drivers (&plusmn; pts vs normal client)</h3><span>24m model · holding other traits constant</span></div>
+          <div class="card-body"><div class="chart tall"><canvas id="cExecDrivers"></canvas></div>
+            <div class="note">From the 24-month regularised logistic model (1–3 &rarr; 5+): teal raises the chance above the average client, pink lowers it. Starting with 2–3 seats is the largest single factor (shown on Playbook).</div></div></div>
+        <div class="card"><div class="card-head"><h3>Department expansion paths by Industry</h3><span>% adding a 2nd dept after day 60</span></div>
+          <div class="card-body"><div class="chart tall"><canvas id="cDeptPaths"></canvas></div>
+            <div class="note" id="deptPathsNote"></div></div></div>
+      </div>
+    </section>
+
+    <!-- ================= Overview ================= -->
+    <section class="page" id="p-overview">
+      <div id="ovRareWarn"></div>
+      <div class="kpis" id="kpis"></div>
+      <div class="grid g2">
+        <div class="card"><div class="card-head"><h3 id="hHorizonTitle">Share reaching target by horizon</h3><span>by macro-region</span></div>
+          <div class="card-body"><div class="chart"><canvas id="cHorizon"></canvas></div><div class="note" id="horizonNote"></div></div></div>
+        <div class="card"><div class="card-head"><h3 id="hStartTitle">Conversion rate by starting seat count</h3><span>grey = n &lt; 20</span></div>
+          <div class="card-body"><div class="chart"><canvas id="cStartSeats"></canvas></div><div class="note" id="startNote"></div></div></div>
+      </div>
+      <div class="card"><div class="card-head"><h3>Conversion summary across all four horizons</h3><span id="ovTableSpan"></span></div>
+        <div class="card-body"><div class="tbl-wrap" id="tOverview"></div><div class="note">Strict right-censoring: each horizon counts only clients observed for the full horizon plus the 30-day milestone hold after the 60-day entry hold.</div></div></div>
+    </section>
+
+    <!-- ================= Insights ================= -->
+    <section class="page" id="p-insights">
+      <div class="info" id="insFilters"></div>
+      <div class="grid g2" id="insBox"></div>
+      <div class="note">Every sentence is recalculated live from the filters above. "Differs" is used only when a chi-square test gives p &lt; 0.05. Groups under 20 are left out of tests and only groups of 30+ are named highest or lowest. These are associations in historical client data, not causes.</div>
+    </section>
+
+    <!-- ================= ICP Profile ================= -->
+    <section class="page" id="p-profile">
+      <div class="info" id="profInfo"></div>
+      <div class="grid g2">
+        <div class="card"><div class="card-head"><h3>Conversion rate by Custom Division (HubSpot)</h3><span>(n) · grey &lt; 20</span></div>
+          <div class="card-body"><div class="chart tall"><canvas id="cDiv"></canvas></div><div class="note">Top 14 divisions by eligible client count. Grey bars = under 20 eligible clients (do not rank).</div></div></div>
+        <div class="card"><div class="card-head"><h3>Conversion rate by Industry Group</h3><span>(n) · grey &lt; 20</span></div>
+          <div class="card-body"><div class="chart tall"><canvas id="cInd"></canvas></div><div class="note">Cloudstaff 18-group taxonomy (verified aligned industry source).</div></div></div>
+      </div>
+      <div class="grid g2">
+        <div class="card"><div class="card-head"><h3>Conversion rate by Starting JP Category</h3><span>top 12 · grey &lt; 20</span></div>
+          <div class="card-body"><div class="chart tall"><canvas id="cRole"></canvas></div><div class="note">Dominant JP Category during the client's first 60 days (cleaned with common.jp_titles).</div></div></div>
+        <div class="card"><div class="card-head"><h3>Enriched Size Layer: Employees (ex-Cloudstaff)</h3><span>researched only · grey &lt; 20</span></div>
+          <div class="card-body"><div class="warn" id="sizeWarn"></div><div class="chart"><canvas id="cSize"></canvas></div><div class="note">Computed strictly within clients that have researched employee counts so unresearched churned accounts do not inflate rates.</div></div></div>
+      </div>
+      <div class="card"><div class="card-head"><h3>Profile trait detail</h3><span id="profTblSpan"></span></div>
+        <div class="card-body">
+          <div class="tools">
+            <label>Trait&nbsp;<select id="profDim">
+              <option value="custom_division">Custom Division (HubSpot)</option>
+              <option value="industry_group">Industry Group</option>
+              <option value="industry_sector">Industry Sector</option>
+              <option value="start_jp_category">Starting JP Category</option>
+              <option value="start_jp_title_base">Starting JP Title Base</option>
+              <option value="country">Country</option>
+              <option value="emp_band">Company Size (Employees, researched only)</option>
+              <option value="revenue_band">Annual Revenue USD (researched only)</option>
+              <option value="strategic_tier_clean">Strategic Tier (researched only)</option>
+            </select></label>
+            <span class="note" style="margin:0">Grey rows = under 20 eligible clients, do not rank.</span>
+          </div>
+          <div class="tbl-wrap" id="tProfile"></div>
+        </div></div>
+    </section>
+
+    <!-- ================= Historical Winners ================= -->
+    <section class="page" id="p-winners">
+      <div class="info" id="winInfo"></div>
+      <div class="card"><div class="card-head"><h3 id="winTitle">Confirmed historical winners</h3><span id="winSub"></span></div>
+        <div class="card-body">
+          <div class="tools">
+            <input id="winSearch" placeholder="Search client, shortcode, division, industry, role">
+            <label class="chk" id="winEverWrap"><input type="checkbox" id="winEver"> Include post-24m hits (reference)</label>
+            <button class="btn btn-teal" id="btnCsvWin"><i class="fa-solid fa-file-csv"></i>Export winners (CSV)</button>
+            <span class="note" style="margin:0">Click a column header to sort.</span>
+          </div>
+          <div class="tbl-wrap nowrap sticky1" id="tWinners"></div>
+        </div></div>
+    </section>
+
+    <!-- ================= Current Lookalikes ================= -->
+    <section class="page" id="p-lookalikes">
+      <div class="info" id="lkInfo"></div>
+      <div class="grid g2">
+        <div class="card"><div class="card-head"><h3>Active clients by Lookalike Match Tier</h3><span>by macro-region</span></div>
+          <div class="card-body"><div class="chart"><canvas id="cLkTier"></canvas></div><div class="note">Weighted Gower similarity against confirmed historical winners (&le;24m), using Core traits plus researched company size where known.</div></div></div>
+        <div class="card"><div class="card-head"><h3>Strong Lookalike Matches by Custom Division</h3><span>top 12 divisions</span></div>
+          <div class="card-body"><div class="chart"><canvas id="cLkDiv"></canvas></div><div class="note">Count of active clients currently rated "Strong Match" for the selected growth ICP.</div></div></div>
+      </div>
+      <div class="card"><div class="card-head"><h3 id="lkTitle">Current active lookalike shortlist</h3><span id="lkSub"></span></div>
+        <div class="card-body">
+          <div class="tools">
+            <input id="lkSearch" placeholder="Search client, shortcode, division, industry, twin">
+            <select id="lkTier">
+              <option value="All">All match tiers</option>
+              <option value="Strong Match">Strong Match</option>
+              <option value="Moderate Match">Moderate Match</option>
+              <option value="Low Match">Low Match</option>
+            </select>
+            <label class="chk"><input type="checkbox" id="lkHeld60"> Held band &ge; 60d only</label>
+            <label class="chk"><input type="checkbox" id="lkNeverHit" checked> Never reached target before</label>
+            <button class="btn btn-teal" id="btnCsvLk2"><i class="fa-solid fa-file-csv"></i>Export shortlist (CSV)</button>
+          </div>
+          <div class="tbl-wrap nowrap sticky1" id="tLookalikes"></div>
+          <div class="note">Click any column header to sort. Combined ICP Index blends 24-month propensity percentile (when modelled) and Gower lookalike match score 50/50.</div>
+        </div></div>
+    </section>
+
+    <!-- ================= Method ================= -->
+    <section class="page" id="p-method">
+      <div class="card"><div class="card-head"><h3>Definitions &amp; business rules</h3><span>how every metric is counted</span></div><div class="card-body">
+        <ul class="rules">
+          <li><b>Historical window:</b> Strict 5-year window (2021-01-01 to extract date), matching Client Propensity.</li>
+          <li><b>Entry hold (60 days):</b> 1–3 cohort requires 1–3 active seats at day 30 and day 60 with no spike to 4+ in days 0–60. 5–9 cohort requires &ge;60 consecutive days inside 5–9 seats (never 20+ before). Anchor <code>t0</code> is the end of the 60-day hold.</li>
+          <li><b>Milestone hold (30 days):</b> A client reaches 5+ or 20+ only when it holds that headcount for at least 30 consecutive days, filtering out temporary replacement overlaps.</li>
+          <li><b>Right-censoring:</b> Conversion rates for horizon <i>h</i> (6, 12, 18, or 24 months) count only clients observed for at least <i>h</i> months + 30 days after <code>t0</code>.</li>
+          <li><b>Dual grain (5–9 &rarr; 20+):</b> Client-level (first 60-day hold) powers headline rates, rosters, and ICP profiles; 90-day snapshots with client-grouped 5-fold CV power the propensity model.</li>
+          <li><b>Two-layer ICP &amp; survivorship guard:</b> Core traits (Industry, Region/Country, Custom Division, Starting JP Category, early seat behavior) have ~99–100% historical coverage. Researched company size &amp; revenue (AMER/APAC Growth Opportunity files, subtracting peak Cloudstaff seats; ambiguous counts &le;0 set to Unknown) are profiled strictly within researched clients.</li>
+          <li><b>Current-snapshot caveat (Custom Division):</b> <code>Custom_Division (Hubspot)</code> reflects each client's current MyStaff assignment; accounts that expand may move from generic <code>APAC</code>/<code>AMER</code> into specialist divisions over time. Treat division lift as association, not pure day-0 causality.</li>
+          <li><b>Brand &amp; rare-event gates:</b> Brand (Cloudstaff vs OptiBPO) is excluded from models. Any cohort/horizon with &lt;15 positive events (e.g. 1–3 &rarr; 20+) is kept descriptive-only — scored for lookalikes via weighted Gower similarity rather than an overfit classifier.</li>
+        </ul></div></div>
+      <div class="card"><div class="card-head"><h3>Live statistical tests</h3><span>recalculated with active filters · n &ge; 20 per group</span></div><div class="card-body" id="statBox"></div></div>
+      <div class="card"><div class="card-head"><h3>Propensity model validation (5-fold CV)</h3><span>regularised logistic regression vs LightGBM benchmark</span></div>
+        <div class="card-body"><div class="tbl-wrap" id="tModels"></div><div class="note">5-9 &rarr; 20+ models use StratifiedGroupKFold grouped strictly by client shortcode so no client leaks across train and validation folds.</div></div></div>
+    </section>
+
+    <!-- ================= QA ================= -->
+    <section class="page" id="p-qa">
+      <div class="warn" id="qaIndustryAudit"></div>
+      <div class="card"><div class="card-head"><h3>Feature coverage &amp; missing data by cohort</h3><span>% missing or Unknown per feature</span></div>
+        <div class="card-body"><div class="tbl-wrap" style="max-height:none" id="tCoverage"></div>
+          <div class="note">Core features (Country, Custom Division, Starting JP Category/Title) are 98–100% populated. Active 1–3 Industry missingness (23%) reflects both post-Oct 5 brand-new accounts (~37) awaiting a clean MyStaff re-export and clients untagged/Other in HubSpot (~120). Size/Revenue missingness reflects unresearched historical churned accounts.</div></div></div>
+      <div class="card"><div class="card-head"><h3>Source-to-analysis reconciliation</h3><span>every exclusion step counted</span></div>
+        <div class="card-body"><div class="tbl-wrap" style="max-height:none" id="tQa"></div></div></div>
+    </section>
+  </main>
+</div>
+
+<!-- embedded data (built by scripts/build_dashboard.py) -->
+<script id="data" type="application/json">/*__DATA__*/</script>
+
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const $ = id => document.getElementById(id);
+
+// ---- palette: Cloudstaff brand order (fixed by category name)
+const PALETTE = ['#007AFF', '#00AB9C', '#FFC426', '#E34678', '#4121A9', '#AA67FD', '#F46600', '#36D6E7', '#87DD7D', '#50505C'];
+const GREY = '#C9D2E1';
+const MACRO_REGS = ['APAC', 'AMER/EMEA', 'Other/Unknown'];
+const REG_COLOUR = {'APAC': '#007AFF', 'AMER/EMEA': '#00AB9C', 'Other/Unknown': '#50505C'};
+const TIER_COLOUR = {'Strong Match': '#00AB9C', 'Moderate Match': '#007AFF', 'Low Match': GREY, 'Not Scored': '#50505C'};
+const MONTHS_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monLbl = ym => ym && ym.length >= 7 ? MONTHS_ABBR[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4) : (ym || '–');
+
+// ---- maths, stats and formatting
+const sum = a => a.reduce((s, x) => s + x, 0);
+function median(a) { const c = a.filter(x => x !== null && x !== undefined && !Number.isNaN(x)).sort((x, y) => x - y); if (!c.length) return NaN; const m = c.length >> 1; return c.length % 2 ? c[m] : (c[m - 1] + c[m]) / 2; }
+function groupBy(a, fn) { const m = new Map(); for (const x of a) { const k = fn(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; }
+function wilson(k, n) { if (!n) return [NaN, NaN]; const z = 1.96, p = k / n, d = 1 + z * z / n, c = p + z * z / (2 * n), h = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)); return [Math.max(0, (c - h) / d), Math.min(1, (c + h) / d)]; }
+const uniq = a => [...new Set(a.filter(x => x !== null && x !== undefined && x !== ''))].sort((x, y) => String(x).localeCompare(String(y)));
+const fmt = (v, d = 0) => v === null || v === undefined || Number.isNaN(v) ? '–' : Number(v).toLocaleString('en-AU', {minimumFractionDigits: d, maximumFractionDigits: d});
+const pct = (v, d = 1) => v === null || v === undefined || Number.isNaN(v) ? '–' : (100 * v).toFixed(d) + '%';
+const pfmt = p => p === null || p === undefined || Number.isNaN(p) ? '–' : p < 0.0001 ? '< 0.0001' : p.toFixed(4);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[ch]));
+const MIN_TEST = 20, MIN_NAME = 30;
+
+// ---- Chi-square p-value via regularized upper incomplete gamma Q(a, x)
+function gammaln(z) {
+  const c = [76.18009172947146, -86.50532032941677, 24.01409824083091, -1.231739572450155, 0.001208650973866179, -0.000005395239384953];
+  let x = z, y = z, tmp = x + 5.5; tmp -= (x + 0.5) * Math.log(tmp);
+  let ser = 1.000000000190015; for (let j = 0; j < 6; j++) ser += c[j] / ++y;
+  return -tmp + Math.log(2.5066282746310005 * ser / x);
+}
+function gammap(a, x) { // lower regularized P(a, x)
+  if (x <= 0) return 0;
+  if (x < a + 1) {
+    let ap = a, s = 1 / a, del = s;
+    for (let n = 1; n <= 200; n++) { ap += 1; del *= x / ap; s += del; if (Math.abs(del) < Math.abs(s) * 1e-10) break; }
+    return Math.min(1, s * Math.exp(-x + a * Math.log(x) - gammaln(a)));
+  }
+  let b = x + 1 - a, c = 1e30, d = 1 / b, h = d;
+  for (let i = 1; i <= 200; i++) {
+    const an = -i * (i - a); b += 2; d = an * d + b; if (Math.abs(d) < 1e-30) d = 1e-30;
+    c = b + an / c; if (Math.abs(c) < 1e-30) c = 1e-30; d = 1 / d; const del = d * c; h *= del;
+    if (Math.abs(del - 1) < 1e-10) break;
+  }
+  return Math.max(0, 1 - Math.exp(-x + a * Math.log(x) - gammaln(a)) * h);
+}
+function chi2Pval(stat, df) { return df <= 0 || stat < 0 || Number.isNaN(stat) ? NaN : Math.max(0, 1 - gammap(df / 2, stat / 2)); }
+function chi2TestGroups(groups) {
+  // groups: [{k, n}] with n >= MIN_TEST
+  const g = groups.filter(x => x.n >= MIN_TEST);
+  if (g.length < 2) return null;
+  const N = sum(g.map(x => x.n)), K = sum(g.map(x => x.k));
+  if (K === 0 || K === N) return null;
+  const p0 = K / N;
+  let stat = 0;
+  for (const x of g) {
+    const e1 = x.n * p0, e0 = x.n * (1 - p0);
+    if (e1 <= 0 || e0 <= 0) return null;
+    stat += (x.k - e1) ** 2 / e1 + ((x.n - x.k) - e0) ** 2 / e0;
+  }
+  const df = g.length - 1;
+  return {stat, df, p: chi2Pval(stat, df), k: g.length, N};
+}
+
+// ---- Chart.js house style
+Chart.defaults.font.family = 'Manrope, Segoe UI, Arial, sans-serif';
+Chart.defaults.color = '#737C90';
+Chart.defaults.borderColor = '#DCE3EE';
+Chart.defaults.plugins.legend.labels.boxWidth = 12;
+Chart.defaults.maintainAspectRatio = false;
+const pctAxis = {ticks: {callback: v => pct(v, 0)}, beginAtZero: true};
+
+const charts = {};
+function draw(id, cfg) {
+  const scales = (cfg.options && cfg.options.scales) || {};
+  const isPct = Object.values(scales).some(sc => sc.ticks && sc.ticks.callback);
+  if (charts[id]) charts[id].destroy();
+  charts[id] = new Chart($(id), cfg);
+  chartData(id, cfg, isPct);
+}
+const dataClosed = {};
+function chartData(id, cfg, isPct) {
+  const body = $(id).closest('.card-body');
+  let box = body.querySelector('details.chart-data');
+  if (!box) {
+    box = document.createElement('details'); box.className = 'chart-data'; box.open = false;
+    box.innerHTML = '<summary>Numbers behind this chart <button class="btn-mini" type="button">CSV</button></summary><div class="tbl-wrap"></div>';
+    box.ontoggle = () => { dataClosed[id] = !box.open; };
+    body.appendChild(box);
+  }
+  if (dataClosed[id] === false) box.open = true;
+  const show = v => v === null || v === undefined || Number.isNaN(v) ? '–' : isPct ? pct(v) : Number.isInteger(v) ? fmt(v) : fmt(v, 2);
+  const sets = cfg.data.datasets, labels = cfg.data.labels || [];
+  let cols, rows;
+  if (cfg.type === 'bubble' || cfg.type === 'scatter') {
+    cols = [
+      {k: 'label', label: 'Segment'},
+      {k: 'quad', label: 'Quadrant'},
+      {k: 'x', label: 'Historical eligible (n)', n: 1, f: v => fmt(v)},
+      {k: 'y', label: 'Conversion rate (%)', n: 1, f: v => pct(v)},
+      {k: 'active', label: 'Current active clients', n: 1, f: v => fmt(v)},
+    ];
+    rows = sets.flatMap(d => d.data.map(pt => ({label: pt._label || '', quad: d.label, x: pt.x, y: pt.y, active: pt._active ?? 0})))
+      .sort((a, b) => b.y - a.y);
+  } else {
+    cols = [{k: 'label', label: ''}, ...sets.map((d, j) => ({k: 'd' + j, label: esc(d.label) + (isPct ? ' (%)' : ''), n: 1, f: show}))];
+    rows = labels.map((l, i) => Object.assign({label: l}, ...sets.map((d, j) => ({['d' + j]: d.data[i]}))));
+  }
+  table(box.querySelector('.tbl-wrap'), cols, rows);
+  box.querySelector('button').onclick = e => {
+    e.preventDefault(); e.stopPropagation();
+    download(id + '_numbers.csv', rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, ((isPct && k !== 'label') || k === 'y') && typeof v === 'number' ? +(100 * v).toFixed(2) : v]))),
+      cols.map(c => ({k: c.k, label: c.label.replace(/&amp;/g, '&') || 'group'})));
+  };
+}
+function table(el, cols, rows, opts = {}) {
+  const sortable = !!opts.sortable;
+  let h = '<table><thead><tr>' + cols.map((c, i) => `<th class="${c.n ? 'n' : ''} ${sortable ? 'sort' : ''}" data-i="${i}">${c.label}</th>`).join('') + '</tr></thead><tbody>';
+  if (!rows.length) {
+    h += `<tr><td colspan="${cols.length}" style="text-align:center;color:var(--color-text-base-muted);padding:18px">No matching records in the current filters.</td></tr>`;
+  } else {
+    h += rows.map(r => `<tr class="${r._small ? 'small' : ''}">` + cols.map(c => `<td class="${c.n ? 'n' : ''} ${c.cls || ''}">${c.f ? c.f(r[c.k], r) : esc(r[c.k])}</td>`).join('') + '</tr>').join('');
+  }
+  el.innerHTML = h + '</tbody></table>';
+  if (sortable) el.querySelectorAll('th').forEach(th => th.onclick = () => opts.onSort(cols[+th.dataset.i].k));
+}
+function download(name, rows, cols) {
+  const q = v => { const s = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const csv = [cols.map(c => q(c.label)).join(','), ...rows.map(r => cols.map(c => q(r[c.k])).join(','))].join('\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv'})); a.download = name; a.click();
+}
+const kpiTiles = items => items.map(([cls, ic, l, v, s]) => `<div class="kpi ${cls}"><div class="kpi-top"><span class="kpi-icon"><i class="fa-solid ${ic}"></i></span>${esc(l)}</div><div class="kpi-value">${v}</div><div class="kpi-sub">${s}</div></div>`).join('');
+const tierBadge = t => `<span class="badge ${t === 'Strong Match' ? 'b-ok' : t === 'Moderate Match' ? 'b-blue' : 'b-no'}">${esc(t || '–')}</span>`;
+const bandBadge = b => b ? `<span class="badge ${b === 'High' ? 'b-ok' : b === 'Medium' ? 'b-warn' : 'b-no'}">${esc(b)}</span>` : '–';
+
+// ---- header metadata (zero hard-coded dates)
+const M = D.meta;
+document.title = M.title;
+$('brandSub').textContent = M.subtitle;
+$('crumbRoot').textContent = M.title;
+$('sourceTxt').textContent = M.source;
+const extDate = new Date(M.extract + 'T00:00:00').toLocaleDateString('en-AU', {day: 'numeric', month: 'short', year: 'numeric'});
+$('extractTxt').textContent = extDate;
+$('builtTxt').textContent = M.generated.slice(0, 10);
+$('dateChip').textContent = 'Data to ' + extDate;
+
+// ---- Cohort specs & filter setup
+const COHORT_SPEC = {
+  '1-3_5':  {label: '1–3 seats → 5+ seats',  src: 'rows',            target: 5,  seatsKey: 'seats_d60',   lkSrc: 'lookalikes_1_3', lkPrefix: 'lookalike_5plus',  propPrefix: 'prop_5',  everKey: 'ever_5plus'},
+  '1-3_20': {label: '1–3 seats → 20+ seats', src: 'rows',            target: 20, seatsKey: 'seats_d60',   lkSrc: 'lookalikes_1_3', lkPrefix: 'lookalike_20plus', propPrefix: null,      everKey: 'ever_5plus'},
+  '5-9_20': {label: '5–9 seats → 20+ seats', src: 'cohort_5_9_rows', target: 20, seatsKey: 'seats_at_t0', lkSrc: 'lookalikes_5_9', lkPrefix: 'lookalike_20plus', propPrefix: 'prop_20', everKey: 'ever_20plus'},
+};
+const ALL_CLIENTS_COMBINED = [...D.rows, ...D.cohort_5_9_rows, ...D.lookalikes_1_3, ...D.lookalikes_5_9];
+function fillSelect(id, values, labels) { $(id).innerHTML = values.map((v, i) => `<option value="${esc(v)}">${esc(labels ? labels[i] : v)}</option>`).join(''); }
+fillSelect('fReg', ['All', ...MACRO_REGS], ['All regions', ...MACRO_REGS]);
+fillSelect('fDiv', ['All', ...uniq(ALL_CLIENTS_COMBINED.map(r => r.custom_division))], ['All divisions', ...uniq(ALL_CLIENTS_COMBINED.map(r => r.custom_division))]);
+fillSelect('fInd', ['All', ...uniq(ALL_CLIENTS_COMBINED.map(r => r.industry_group))], ['All industries', ...uniq(ALL_CLIENTS_COMBINED.map(r => r.industry_group))]);
+// Top JP Title Bases (n >= 10 across cohorts) sorted by frequency so the dropdown stays crisp & Marketing-friendly
+const titleCounts = [...groupBy(ALL_CLIENTS_COMBINED.filter(r => r.start_jp_title_base && r.start_jp_title_base !== 'Unknown'), r => r.start_jp_title_base)]
+  .map(([k, a]) => ({k, n: a.length})).filter(x => x.n >= 10).sort((a, b) => b.n - a.n);
+fillSelect('fTitle', ['All', ...titleCounts.map(x => x.k)], ['All JP titles', ...titleCounts.map(x => `${x.k} (${x.n})`)]);
+fillSelect('fSize', ['All', 'Researched', '51+', '1-10', '11-50', '51-200', '201+'], ['All clients', 'Researched size only', 'Mid-to-Large (51+ emp)', '1–10 employees', '11–50 employees', '51–200 employees', '201+ employees']);
+
+const filt = () => ({
+  region: $('fReg').value,
+  div: $('fDiv').value,
+  ind: $('fInd').value,
+  title: $('fTitle').value,
+  size: $('fSize').value,
+  cohort: $('fCohort').value,
+  horizon: +$('fHorizon').value,
+});
+function matchClientFilters(r, f) {
+  if (f.region !== 'All' && r.macro_region !== f.region) return false;
+  if (f.div !== 'All' && r.custom_division !== f.div) return false;
+  if (f.ind !== 'All' && r.industry_group !== f.ind) return false;
+  if (f.title !== 'All' && r.start_jp_title_base !== f.title) return false;
+  if (f.size === 'Researched' && (!r.emp_band || r.emp_band === 'Unknown')) return false;
+  if (f.size === '51+' && !['51-200', '201+'].includes(r.emp_band)) return false;
+  if (['1-10', '11-50', '51-200', '201+'].includes(f.size) && r.emp_band !== f.size) return false;
+  return true;
+}
+const getCohortRows = f => D[COHORT_SPEC[f.cohort].src].filter(r => matchClientFilters(r, f));
+const getEligRows = (rows, f) => {
+  const yk = `y_${COHORT_SPEC[f.cohort].target}_${f.horizon}m`;
+  return rows.filter(r => r[yk] !== null && r[yk] !== undefined);
+};
+const getLookalikeRows = f => D[COHORT_SPEC[f.cohort].lkSrc].filter(r => matchClientFilters(r, f));
+const filtText = f => [
+  COHORT_SPEC[f.cohort].label,
+  `${f.horizon}m horizon`,
+  f.region === 'All' ? 'all regions' : f.region,
+  f.div === 'All' ? 'all divisions' : f.div,
+  f.ind === 'All' ? 'all industries' : f.ind,
+  f.title === 'All' ? 'all JP titles' : f.title,
+  f.size === 'All' ? 'all sizes' : f.size,
+].join(' · ');
+
+// ---- navigation
+const TITLES = {
+  playbook: 'ICP Playbook',
+  matrix: 'Growth Matrix & Multi-Feature Combos',
+  overview: 'Overview',
+  insights: 'Insights',
+  profile: 'ICP Profile',
+  winners: 'Historical Winners',
+  lookalikes: 'Current Lookalikes',
+  method: 'Stats and method',
+  qa: 'QA and data checks',
+};
+const FILTERED = {playbook: 1, overview: 1, insights: 1, profile: 1, winners: 1, lookalikes: 1, method: 1};
+let page = 'playbook';
+document.querySelectorAll('.nav a').forEach(a => a.onclick = () => go(a.dataset.page));
+function go(p) {
+  page = p;
+  document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('active', a.dataset.page === p));
+  document.querySelectorAll('.page').forEach(s => s.classList.toggle('show', s.id === 'p-' + p));
+  $('pageTitle').textContent = TITLES[p];
+  $('crumbPage').textContent = TITLES[p];
+  render();
+}
+function render() {
+  const f = filt();
+  $('filters').style.display = FILTERED[page] ? '' : 'none';
+  $('filterNote').textContent = page === 'lookalikes'
+    ? 'Client filters and Growth cohort switch the active lookalike universe (1–3 seats vs 5–9 seats). Horizon does not change lookalike scores.'
+    : (page === 'winners' ? 'Winners table shows confirmed clients reaching target within 24 months (checkbox adds post-24m hits for 1–3 → 20+).' : '');
+  const cRows = getCohortRows(f);
+  const eRows = getEligRows(cRows, f);
+  $('pageSub').textContent = `${fmt(eRows.length)} eligible clients (${fmt(cRows.length)} total in cohort) · ${monLbl(M.first_month)} to ${monLbl(M.last_month)} · ${filtText(f)}`;
+  ({playbook: rPlaybook, matrix: rMatrix, overview: rOverview, insights: rInsights, profile: rProfile, winners: rWinners, lookalikes: rLookalikes, method: rMethod, qa: rQa})[page](f, cRows, eRows);
+}
+
+// ---------------- ICP Playbook (Executive Marketing Story)
+function applyPreset(preset, destPage) {
+  $('fReg').value = preset.region || 'All';
+  $('fDiv').value = preset.div || 'All';
+  $('fInd').value = preset.ind || 'All';
+  $('fTitle').value = preset.title || 'All';
+  $('fSize').value = preset.size || 'All';
+  $('fCohort').value = preset.cohort || '1-3_5';
+  $('fHorizon').value = String(preset.horizon || 24);
+  if (destPage && destPage !== page) go(destPage); else render();
+}
+window.applyPreset = applyPreset;
+
+function rPlaybook(f, cRows, eRows) {
+  const sp = COHORT_SPEC[f.cohort], yk = `y_${sp.target}_${f.horizon}m`, mk = `months_to_${sp.target}`;
+  const allUnfiltered = D[sp.src].filter(r => r[yk] !== null && r[yk] !== undefined);
+  const isSizeFiltered = f.size !== 'All';
+  const basePool = isSizeFiltered ? allUnfiltered.filter(r => r.emp_band && r.emp_band !== 'Unknown') : allUnfiltered;
+  const baseRate = basePool.length ? basePool.filter(r => r[yk] === 1).length / basePool.length : NaN;
+
+  const n = eRows.length, k = eRows.filter(r => r[yk] === 1).length, rate = n ? k / n : NaN;
+  const lift = baseRate > 0 && !Number.isNaN(rate) ? rate / baseRate : NaN;
+  const winRows = eRows.filter(r => r[yk] === 1).sort((a, b) => (b.peak_seats || 0) - (a.peak_seats || 0));
+  const medM = median(winRows.map(r => r[mk]));
+  const k20 = f.cohort === '1-3_5' ? eRows.filter(r => r[`y_20_${f.horizon}m`] === 1).length : null;
+  const lk = getLookalikeRows(f);
+  const strongLk = lk.filter(r => r[sp.lkPrefix + '_tier'] === 'Strong Match').length;
+
+  const activeParts = [];
+  if (f.region !== 'All') activeParts.push(f.region);
+  if (f.div !== 'All') activeParts.push(`Division: ${f.div}`);
+  if (f.ind !== 'All') activeParts.push(f.ind);
+  if (f.title !== 'All') activeParts.push(`JP Title: ${f.title}`);
+  if (f.size !== 'All') activeParts.push(f.size === '51+' ? '51+ employees' : f.size === 'Researched' ? 'researched size' : `${f.size} employees`);
+  const segDesc = activeParts.length ? activeParts.join(' + ') : `all ${sp.label.split(' → ')[0]} clients`;
+
+  const liftTxt = activeParts.length && !Number.isNaN(lift) ? ` (<b>${fmt(lift, 1)}×</b> the ${pct(baseRate)} ${isSizeFiltered ? 'researched' : 'cohort'} average)` : '';
+  const extra20 = k20 !== null && n ? `, and <b>${pct(k20 / n)}</b> (${k20}) scaled all the way to <b>20+ seats</b>` : '';
+  const medTxt = !Number.isNaN(medM) ? ` in a median of <b>${fmt(medM, 1)} months</b>` : '';
+
+  const headlineHtml = n === 0
+    ? `No historical clients match <b>${esc(segDesc)}</b> with ${f.horizon} months of follow-up. Broaden a filter above to see the ICP story.`
+    : `Among <b>${fmt(n)}</b> historical clients matching <b>${esc(segDesc)}</b>, <b>${pct(rate)} (${fmt(k)} of ${fmt(n)})</b> grew to <b>${sp.target}+ seats</b> within ${f.horizon} months${medTxt}${liftTxt}${extra20}.`;
+  $('storyHeadline').innerHTML = headlineHtml;
+
+  const ci = wilson(k, n);
+  const pills = [
+    `<span class="badge b-ok">${fmt(lk.length)} active clients match today (${fmt(strongLk)} Strong Lookalikes)</span>`,
+    n ? `<span class="badge b-blue">95% CI: ${pct(ci[0])} – ${pct(ci[1])}</span>` : '',
+    n > 0 && n < MIN_NAME ? `<span class="badge b-warn"><i class="fa-solid fa-triangle-exclamation"></i> Small sample (n=${n} &lt; 30) — treat directionally</span>` : '',
+    isSizeFiltered ? `<span class="badge b-warn">Size filter compares against researched-client avg (${pct(baseRate)})</span>` : '',
+  ].filter(Boolean);
+  $('storyMeta').innerHTML = pills.join('');
+
+  if (winRows.length) {
+    const topEx = winRows.slice(0, 4).map(r => {
+      const startS = r[sp.seatsKey] || '?';
+      const titleTag = r.start_jp_title_base && r.start_jp_title_base !== 'Unknown' ? ` · ${r.start_jp_title_base}` : '';
+      return `<span class="ex-pill"><strong>${esc(r.client_name)}</strong> (${startS} &rarr; ${r.peak_seats} peak seats, ${fmt(r[mk], 1)}m${esc(titleTag)})</span>`;
+    }).join('');
+    $('storyExamples').innerHTML = `<span style="color:var(--color-text-base-muted);font-weight:600">Real clients who did this:</span> ${topEx}`;
+    $('storyExamples').style.display = '';
+  } else {
+    $('storyExamples').style.display = 'none';
+  }
+
+  $('btnCopyStory').onclick = () => {
+    const plain = $('storyHeadline').textContent + ` (${fmt(lk.length)} active clients match today, ${fmt(strongLk)} Strong Lookalikes.)`;
+    if (navigator.clipboard) navigator.clipboard.writeText(plain);
+    $('btnCopyStory').textContent = 'Copied!';
+    setTimeout(() => { $('btnCopyStory').innerHTML = '<i class="fa-regular fa-copy"></i> Copy sentence'; }, 1400);
+  };
+
+  // ---- 4 Curated ICP Archetype Cards (computed live from embedded data)
+  const c13_24 = D.rows.filter(r => r.y_5_24m !== null && r.y_5_24m !== undefined);
+  const base13 = c13_24.length ? c13_24.filter(r => r.y_5_24m === 1).length / c13_24.length : 0;
+  const c13_sz = c13_24.filter(r => r.emp_band && r.emp_band !== 'Unknown');
+  const base13_sz = c13_sz.length ? c13_sz.filter(r => r.y_5_24m === 1).length / c13_sz.length : 0;
+  const c59_24 = D.cohort_5_9_rows.filter(r => r.y_20_24m !== null && r.y_20_24m !== undefined);
+  const base59 = c59_24.length ? c59_24.filter(r => r.y_20_24m === 1).length / c59_24.length : 0;
+
+  const archetypes = [
+    {
+      title: '1. AMER/EMEA Mid-to-Large Scale-Ready',
+      sub: 'Highest 24m expansion rate from 1–3 seats',
+      chips: ['AMER/EMEA', '51+ Employees (ex-CS)', 'Tech / Prof Services / BPO'],
+      pool: c13_24.filter(r => r.macro_region === 'AMER/EMEA' && ['51-200', '201+'].includes(r.emp_band)),
+      yKey: 'y_5_24m', mKey: 'months_to_5', sKey: 'seats_d60', target: 5,
+      refBase: base13_sz, refLbl: 'researched avg',
+      activePool: D.lookalikes_1_3.filter(r => r.macro_region === 'AMER/EMEA' && ['51-200', '201+'].includes(r.emp_band)),
+      preset: {region: 'AMER/EMEA', size: '51+', cohort: '1-3_5', horizon: 24},
+    },
+    {
+      title: '2. Multi-Seat Launchers (2–3 Seats at Day 60)',
+      sub: 'Strongest early behavioral tell across all regions',
+      chips: ['Started 2–3 seats', 'Customer Service / Tech Support / CPA', 'Global'],
+      pool: c13_24.filter(r => r.seats_d60 >= 2),
+      yKey: 'y_5_24m', mKey: 'months_to_5', sKey: 'seats_d60', target: 5,
+      refBase: base13, refLbl: 'overall avg',
+      activePool: D.lookalikes_1_3.filter(r => r.current_seats >= 2 && !r.ever_5plus),
+      preset: {cohort: '1-3_5', horizon: 24},
+    },
+    {
+      title: '3. High-Expansion HubSpot Divisions',
+      sub: 'Outperforming specialist & growth divisions',
+      chips: ['OPUS · OPEM · AUHE · AUBC', 'BPO / Ops / Admin', 'Global'],
+      pool: c13_24.filter(r => ['OPUS', 'OPEM', 'AUHE', 'AUBC'].includes(r.custom_division)),
+      yKey: 'y_5_24m', mKey: 'months_to_5', sKey: 'seats_d60', target: 5,
+      refBase: base13, refLbl: 'overall avg',
+      activePool: D.lookalikes_1_3.filter(r => ['OPUS', 'OPEM', 'AUHE', 'AUBC'].includes(r.custom_division) && !r.ever_5plus),
+      preset: {div: 'OPUS', cohort: '1-3_5', horizon: 24},
+    },
+    {
+      title: '4. 5–9 → 20+ Enterprise Climbers',
+      sub: '3× higher 20+ breakout rate in AMER/EMEA vs APAC',
+      chips: ['5–9 seats held', 'AMER/EMEA', 'BPO Voice / IT Dev / FinServ'],
+      pool: c59_24.filter(r => r.macro_region === 'AMER/EMEA'),
+      yKey: 'y_20_24m', mKey: 'months_to_20', sKey: 'seats_at_t0', target: 20,
+      refBase: base59, refLbl: '5–9 avg',
+      activePool: D.lookalikes_5_9.filter(r => r.macro_region === 'AMER/EMEA' && !r.ever_20plus),
+      preset: {region: 'AMER/EMEA', cohort: '5-9_20', horizon: 24},
+    },
+  ];
+
+  $('archGrid').innerHTML = archetypes.map((a, idx) => {
+    const an = a.pool.length, ak = a.pool.filter(r => r[a.yKey] === 1).length, ar = an ? ak / an : NaN;
+    const alift = a.refBase > 0 ? ar / a.refBase : NaN;
+    const ex = a.pool.filter(r => r[a.yKey] === 1).sort((x, y) => (y.peak_seats || 0) - (x.peak_seats || 0)).slice(0, 3);
+    const exHtml = ex.map(r => {
+      const role = r.start_jp_title_base && r.start_jp_title_base !== 'Unknown' ? r.start_jp_title_base : r.start_jp_category;
+      return `<div>&bull; <b>${esc(r.client_name)}</b> (${esc(r.custom_division)}) — ${r[a.sKey]} &rarr; ${r.peak_seats} peak seats in ${fmt(r[a.mKey], 1)}m · <i>${esc(role)}</i></div>`;
+    }).join('');
+    const pJson = JSON.stringify(a.preset).replace(/"/g, '&quot;');
+    return `<div class="card arch-card"><div class="card-head"><h3>${esc(a.title)}</h3><span>${esc(a.sub)}</span></div><div class="card-body">
+      <div class="arch-head"><div><span class="arch-stat">${pct(ar)}</span> <span style="color:var(--color-text-base-secondary)">grew to ${a.target}+ seats (${ak}/${an})</span></div>
+        <span class="arch-lift">${fmt(alift, 1)}× ${esc(a.refLbl)}</span></div>
+      <div class="chip-row">${a.chips.map(c => `<span class="trait-chip">${esc(c)}</span>`).join('')}</div>
+      <div class="client-proof"><div class="client-proof-lbl">Real existing clients who grew</div>${exHtml || 'No matching winners.'}</div>
+      <div class="arch-actions">
+        <button class="btn btn-blue" type="button" onclick="applyPreset(${pJson}, 'playbook')"><i class="fa-solid fa-filter"></i>Explore profile</button>
+        <button class="btn btn-teal" type="button" onclick="applyPreset(${pJson}, 'lookalikes')"><i class="fa-solid fa-bullseye"></i>View ${fmt(a.activePool.length)} active lookalikes</button>
+      </div></div></div>`;
+  }).join('');
+
+  // ---- Unified "What Moves the Needle?" Lift Ladder (all features on one chart)
+  const ladderItems = [];
+  const addDimItems = (pool, col, prefix, minN, customBase = null) => {
+    const N = pool.length, K = pool.filter(r => r[yk] === 1).length;
+    const b = customBase !== null ? customBase : (N ? K / N : NaN);
+    if (!b || Number.isNaN(b)) return;
+    for (const [lvl, arr] of groupBy(pool, r => r[col] || 'Unknown')) {
+      if (lvl === 'Unknown' || lvl === 'Other/Unknown' || arr.length < minN) continue;
+      const r0 = arr.filter(r => r[yk] === 1).length / arr.length;
+      ladderItems.push({label: `${prefix}: ${lvl} (${arr.length})`, rate: r0, lift: r0 / b, n: arr.length, base: b});
+    }
+  };
+  addDimItems(eRows, 'macro_region', 'Region', 20);
+  addDimItems(eRows, 'custom_division', 'Division', 25);
+  addDimItems(eRows, 'industry_group', 'Industry', 25);
+  addDimItems(eRows, 'start_jp_category', 'Role', 25);
+  addDimItems(eRows, 'start_jp_title_base', 'JP Title', 15);
+  // Starting seats
+  const seatLabeled = eRows.map(r => ({...r, _seatLbl: sp.seatsKey === 'seats_d60' ? `${r.seats_d60} seat${r.seats_d60 > 1 ? 's' : ''}` : (r.seats_at_t0 >= 8 ? '8–9 seats' : `${r.seats_at_t0} seats`)}));
+  addDimItems(seatLabeled, '_seatLbl', 'Start', 20);
+  // Researched company size (benchmarked strictly against researched subset average!)
+  const szElig = eRows.filter(r => r.emp_band && r.emp_band !== 'Unknown');
+  addDimItems(szElig, 'emp_band', 'Size*', 20);
+
+  ladderItems.sort((a, b) => b.lift - a.lift);
+  const topPos = ladderItems.filter(x => x.lift >= 1.15).slice(0, 8);
+  const botNeg = ladderItems.filter(x => x.lift <= 0.75).slice(-4);
+  const shownLadder = [...topPos, ...botNeg];
+  draw('cLadder', {
+    type: 'bar',
+    data: {
+      labels: shownLadder.map(x => x.label),
+      datasets: [{
+        label: 'Lift vs baseline (x)',
+        data: shownLadder.map(x => +x.lift.toFixed(2)),
+        backgroundColor: shownLadder.map(x => x.lift >= 1.0 ? PALETTE[1] : PALETTE[3]),
+      }],
+    },
+    options: {
+      indexAxis: 'y',
+      plugins: {
+        legend: {display: false},
+        tooltip: {callbacks: {label: ctx => { const it = shownLadder[ctx.dataIndex]; return `${it.lift.toFixed(2)}x avg (${pct(it.rate)} vs ${pct(it.base)} avg, n=${it.n})`; }}},
+      },
+      scales: {x: {beginAtZero: true, title: {display: true, text: 'Times as likely to grow vs baseline (1.0 = average)'}}},
+    },
+  });
+
+  // ---- Scale vs Quality Targeting Quadrant (Bubble chart)
+  const qDim = $('quadDim').value;
+  const minQuadN = qDim === 'start_jp_title_base' ? 15 : 20;
+  const lkAll = getLookalikeRows(f);
+  const activeByDim = groupBy(lkAll, r => r[qDim] || 'Unknown');
+  const qPts = [...groupBy(eRows, r => r[qDim] || 'Unknown')]
+    .filter(([k, a]) => k !== 'Unknown' && a.length >= minQuadN)
+    .map(([k, a]) => {
+      const rate0 = a.filter(r => r[yk] === 1).length / a.length;
+      const actN = (activeByDim.get(k) || []).length;
+      return {label: k, x: a.length, y: rate0, active: actN, r: Math.max(6, Math.min(24, 5 + Math.sqrt(actN) * 1.9))};
+    });
+  const medX = median(qPts.map(p => p.x)) || 30;
+  const curBase = n ? k / n : 0;
+  const qBuckets = {
+    'Double Down (High Rate + Volume)': {color: PALETTE[1], pts: []},
+    'Emerging Gems (High Rate, Niche)': {color: PALETTE[0], pts: []},
+    'Selective (High Volume, Lower Rate)': {color: PALETTE[6], pts: []},
+    'Lower Priority': {color: GREY, pts: []},
+  };
+  for (const pt of qPts) {
+    const hiY = pt.y >= curBase, hiX = pt.x >= medX;
+    const key = hiY && hiX ? 'Double Down (High Rate + Volume)' : hiY ? 'Emerging Gems (High Rate, Niche)' : hiX ? 'Selective (High Volume, Lower Rate)' : 'Lower Priority';
+    qBuckets[key].pts.push({x: pt.x, y: pt.y, r: pt.r, _label: pt.label, _active: pt.active});
+  }
+  draw('cQuadrant', {
+    type: 'bubble',
+    data: {
+      datasets: Object.entries(qBuckets).map(([lbl, b]) => ({
+        label: lbl,
+        data: b.pts,
+        backgroundColor: b.color + 'B8',
+        borderColor: b.color,
+        borderWidth: 1.5,
+      })),
+    },
+    options: {
+      plugins: {
+        tooltip: {callbacks: {label: ctx => { const p = ctx.raw; return `${p._label}: ${pct(p.y)} grew (n=${p.x}) · ${p._active} active lookalikes`; }}},
+      },
+      scales: {
+        x: {beginAtZero: true, title: {display: true, text: 'Historical eligible clients (Scale)'}},
+        y: {...pctAxis, title: {display: true, text: `${f.horizon}m conversion rate (Quality)`}},
+      },
+    },
+  });
+}
+$('quadDim').onchange = () => render();
+
+// ---------------- Growth Matrix & Multi-Feature Combos (SC_disengagement + Client Propensity Sec 5 style)
+let comboSortKey = 'lift_vs_normal', comboSortDir = -1;
+function heatBg(v, lo, hi) {
+  if (v === null || v === undefined || Number.isNaN(v) || hi <= lo) return '';
+  const t = Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+  // Soft accessible RdYlGn tint: red (0) -> warm yellow (0.5) -> Cloudstaff soft green (1)
+  const r = t < 0.5 ? 252 : Math.round(252 - (t - 0.5) * 2 * 96);
+  const g = t < 0.5 ? Math.round(205 + t * 2 * 40) : Math.round(245 - (t - 0.5) * 2 * 10);
+  const b = t < 0.5 ? Math.round(205 - t * 2 * 25) : Math.round(180 + (t - 0.5) * 2 * 25);
+  return `background:rgb(${r},${g},${b})`;
+}
+function getFilteredCombos() {
+  const coh = $('comboCohort').value, sc = $('comboScope').value, noSeats = $('comboNoSeats').checked, sigOnly = $('comboSig').checked;
+  const q = $('comboSearch').value.trim().toLowerCase();
+  return (D.feature_combinations || []).filter(r => {
+    if (r.cohort !== coh) return false;
+    if (noSeats && r.uses_seat_count) return false;
+    if (sc === 'core' && r.is_size_combo) return false;
+    if (sc === '2way' && r.n_features !== 2) return false;
+    if (sc === '3way' && r.n_features !== 3) return false;
+    if (sc === 'size' && !r.is_size_combo) return false;
+    if (sigOnly && !(r.significant_p05 || (r.lift_vs_normal !== null && r.lift_vs_normal >= 1.3))) return false;
+    if (q && ![r.combination, r.combo_type, r.example_winners].join(' ').toLowerCase().includes(q)) return false;
+    return true;
+  }).sort((a, b) => {
+    const x = a[comboSortKey] ?? -999, y = b[comboSortKey] ?? -999;
+    return x === y ? 0 : (x > y ? 1 : -1) * comboSortDir;
+  });
+}
+const COMBO_COLS = [
+  {k: 'combination', label: 'Feature Combination'},
+  {k: 'n_features', label: 'Order', f: v => `<span class="badge ${v === 3 ? 'b-blue' : 'b-no'}">${v}-way</span>`},
+  {k: 'combo_type', label: 'Feature Set'},
+  {k: 'n_eligible_24m', label: 'Eligible', n: 1, f: v => fmt(v)},
+  {k: 'n_winners_24m', label: 'Winners', n: 1, f: v => fmt(v)},
+  {k: 'rate_24m', label: '24m Rate', n: 1, f: v => `<b>${pct(v)}</b>`},
+  {k: 'baseline_rate', label: 'Normal Avg', n: 1, f: v => pct(v)},
+  {k: 'lift_vs_normal', label: 'Lift vs Normal', n: 1, f: (v, r) => v === null ? '–' : `<span class="badge ${v >= 1.5 && r.significant_p05 ? 'b-ok' : v >= 1.3 ? 'b-blue' : v <= 0.7 ? 'b-warn' : 'b-no'}">${fmt(v, 2)}&times;</span>`},
+  {k: 'delta_vs_normal_pts', label: '± pts', n: 1, f: v => v === null ? '–' : (v >= 0 ? '+' : '') + fmt(v, 1)},
+  {k: 'rate_12m', label: '12m Rate', n: 1, f: v => pct(v)},
+  {k: 'p_value', label: 'p-value', n: 1, f: v => pfmt(v)},
+  {k: 'median_months_to_hit', label: 'Med. m', n: 1, f: v => fmt(v, 1)},
+  {k: 'active_matching_now', label: 'Active Now', n: 1, f: v => fmt(v)},
+  {k: 'example_winners', label: 'Example Historical Winners', cls: 'wrap-col'},
+];
+function rMatrix() {
+  // 1. Color-coded KM Summary Table
+  const dim = $('kmDim').value;
+  const kmRows = (D.segment_km_summary || []).filter(r => r.dimension === dim);
+  const heatCols = ['reach5_6m', 'reach5_12m', 'reach5_18m', 'reach5_24m', 'retained_6m', 'retained_12m', 'retained_18m', 'retained_24m'];
+  const bounds = {};
+  for (const c of heatCols) {
+    const vals = kmRows.filter(r => !r.is_baseline && r[c] !== null && r[c] !== undefined).map(r => r[c]);
+    bounds[c] = vals.length ? [Math.min(...vals), Math.max(...vals)] : [0, 1];
+  }
+  const kmCols = [
+    {k: 'segment', label: dim},
+    {k: 'clients_2021plus', label: 'Clients', n: 1},
+    {k: 'pct_start_2_3', label: 'Start 2–3', n: 1},
+    {k: 'reach5_6m', label: 'Reach 5+ 6m', n: 1, heat: 1},
+    {k: 'reach5_12m', label: 'Reach 5+ 12m', n: 1, heat: 1},
+    {k: 'reach5_18m', label: 'Reach 5+ 18m', n: 1, heat: 1},
+    {k: 'reach5_24m', label: 'Reach 5+ 24m', n: 1, heat: 1},
+    {k: 'retained_6m', label: 'Retained 6m', n: 1, heat: 1},
+    {k: 'retained_12m', label: 'Retained 12m', n: 1, heat: 1},
+    {k: 'retained_18m', label: 'Retained 18m', n: 1, heat: 1},
+    {k: 'retained_24m', label: 'Retained 24m', n: 1, heat: 1},
+    {k: 'median_months_to_5', label: 'Med. m to 5+', n: 1},
+    {k: 'active_1_3_now', label: 'Active 1–3', n: 1},
+  ];
+  let h = '<table><thead><tr>' + kmCols.map(c => `<th class="${c.n ? 'n' : ''}">${esc(c.label)}</th>`).join('') + '</tr></thead><tbody>';
+  for (const r of kmRows) {
+    h += `<tr class="${r.is_baseline ? 'base-row' : ''}">`;
+    for (const c of kmCols) {
+      const v = r[c.k];
+      if (c.heat) {
+        const st = r.is_baseline ? '' : heatBg(v, bounds[c.k][0], bounds[c.k][1]);
+        h += `<td class="heat-cell" style="${st}">${pct(v)}</td>`;
+      } else if (c.k === 'pct_start_2_3') {
+        h += `<td class="n">${pct(v)}</td>`;
+      } else if (c.k === 'median_months_to_5') {
+        h += `<td class="n">${fmt(v, 1)}</td>`;
+      } else if (c.n) {
+        h += `<td class="n">${fmt(v)}</td>`;
+      } else {
+        h += `<td>${esc(v)}</td>`;
+      }
+    }
+    h += '</tr>';
+  }
+  $('tKmMatrix').innerHTML = h + '</tbody></table>';
+
+  // 2. Multi-Feature Combinations Table
+  const cRows = getFilteredCombos();
+  const sigCnt = cRows.filter(r => r.significant_p05).length;
+  $('comboSub').textContent = `${fmt(cRows.length)} combinations (${sigCnt} significant at p < 0.05) · click header to sort`;
+  table($('tCombos'), COMBO_COLS, cRows, {sortable: true, onSort: k => { comboSortDir = comboSortKey === k ? -comboSortDir : -1; comboSortKey = k; render(); }});
+
+  // 3. Executive Diverging Growth Drivers (+/- pts vs avg, Client Propensity Sec 5 style)
+  const facLbl = {industry_fit: 'Industry', country: 'Country', custom_division_grp: 'Division', start_jp_category_grp: 'Starts in'};
+  const drvAll = (D.model_factors || [])
+    .filter(r => r.model === '1-3 -> 5+ (24m)' && facLbl[r.factor] && !['Other', 'Unknown'].includes(r.level) && r.rows >= 15)
+    .map(r => ({name: `${facLbl[r.factor]}: ${r.level} (${r.rows})`, pts: r.vs_avg_pts}));
+  drvAll.sort((a, b) => b.pts - a.pts);
+  const drvShown = [...drvAll.slice(0, 7), ...drvAll.slice(-6)].sort((a, b) => b.pts - a.pts);
+  draw('cExecDrivers', {
+    type: 'bar',
+    data: {
+      labels: drvShown.map(x => x.name),
+      datasets: [{label: 'Marginal shift (pts)', data: drvShown.map(x => x.pts), backgroundColor: drvShown.map(x => x.pts >= 0 ? PALETTE[1] : PALETTE[3])}],
+    },
+    options: {
+      indexAxis: 'y',
+      plugins: {legend: {display: false}},
+      scales: {x: {title: {display: true, text: 'Percentage-point shift vs average 1–3 client'}}},
+    },
+  });
+
+  // 4. Department Expansion Paths by Industry (Client Propensity Sec 5 style)
+  const dp = (D.dept_expansion_paths || []).filter(r => r.dimension === 'Industry Group').slice(0, 10);
+  draw('cDeptPaths', {
+    type: 'bar',
+    data: {
+      labels: dp.map(r => `${r.group} (${r.clients})`),
+      datasets: [{label: 'Added 2nd dept', data: dp.map(r => r.pct_added_2nd_dept), backgroundColor: PALETTE[0]}],
+    },
+    options: {
+      indexAxis: 'y',
+      plugins: {
+        legend: {display: false},
+        tooltip: {callbacks: {label: ctx => { const r = dp[ctx.dataIndex]; return `${pct(r.pct_added_2nd_dept)} expanded · starts in ${r.usual_start_dept} (${pct(r.usual_start_share, 0)}) → adds ${r.most_common_next_dept} (${pct(r.next_dept_share_of_expanders, 0)})`; }}},
+      },
+      scales: {x: pctAxis},
+    },
+  });
+  $('deptPathsNote').innerHTML = dp.slice(0, 4).map(r => `<b>${esc(r.group)}</b>: starts in ${esc(r.usual_start_dept)} &rarr; most often adds <b>${esc(r.most_common_next_dept)}</b>`).join(' &nbsp;&bull;&nbsp; ');
+}
+$('kmDim').onchange = () => render();
+$('comboCohort').onchange = () => render();
+$('comboScope').onchange = () => render();
+$('comboNoSeats').onchange = () => render();
+$('comboSig').onchange = () => render();
+$('comboSearch').oninput = () => render();
+$('btnCsvKm').onclick = () => {
+  const dim = $('kmDim').value, rows = (D.segment_km_summary || []).filter(r => r.dimension === dim);
+  const cols = ['segment', 'clients_2021plus', 'pct_start_2_3', 'reach5_6m', 'reach5_12m', 'reach5_18m', 'reach5_24m', 'retained_6m', 'retained_12m', 'retained_18m', 'retained_24m', 'median_months_to_5', 'active_1_3_now'].map(k => ({k, label: k}));
+  download(`icp_km_summary_${dim.toLowerCase().replace(/\W+/g, '_')}.csv`, rows, cols);
+};
+$('btnCsvCombos').onclick = () => download('icp_multi_feature_combos.csv', getFilteredCombos(), COMBO_COLS.map(c => ({k: c.k, label: c.label})));
+
+// ---------------- Overview
+function rOverview(f, cRows, eRows) {
+  const sp = COHORT_SPEC[f.cohort], yk = `y_${sp.target}_${f.horizon}m`, mk = `months_to_${sp.target}`;
+  const k = eRows.filter(r => r[yk] === 1).length, n = eRows.length, rate = n ? k / n : NaN;
+  const ci = wilson(k, n);
+  const winMonths = eRows.filter(r => r[yk] === 1).map(r => r[mk]);
+  const lk = getLookalikeRows(f);
+  const strongLk = lk.filter(r => r[sp.lkPrefix + '_tier'] === 'Strong Match').length;
+
+  $('ovRareWarn').innerHTML = k < 15
+    ? `<div class="warn"><i class="fa-solid fa-triangle-exclamation"></i> <b>Rare milestone (${k} winners in ${n} eligible clients):</b> Because fewer than 15 clients reached this milestone, no predictive classifier is fitted — use the <b>Historical Winners</b> case-study roster and <b>Current Lookalikes</b> (weighted Gower similarity) instead.</div>`
+    : '';
+
+  $('kpis').innerHTML = kpiTiles([
+    ['k-blue', 'fa-users', 'Eligible clients', fmt(n), `observed ${f.horizon}m + 30d hold`],
+    ['k-teal', 'fa-trophy', 'Confirmed winners', fmt(k), k >= 15 ? 'Modelled (>= 15 positives)' : 'Descriptive only (< 15)'],
+    ['k-yellow', 'fa-percent', `${f.horizon}m conversion rate`, pct(rate), n ? `95% CI ${pct(ci[0])} to ${pct(ci[1])}` : 'no eligible clients'],
+    ['k-pink', 'fa-clock', 'Median months to hit', Number.isNaN(median(winMonths)) ? '–' : fmt(median(winMonths), 1) + ' m', 'median among confirmed winners'],
+    ['k-purple', 'fa-bullseye', 'Strong lookalikes now', fmt(strongLk), `of ${fmt(lk.length)} active clients in band`],
+  ]);
+
+  // Chart 1: Conversion across 6/12/18/24m by macro-region
+  const hs = [6, 12, 18, 24];
+  const regList = f.region === 'All' ? ['APAC', 'AMER/EMEA'] : [f.region];
+  const datasets = regList.map(reg => ({
+    label: reg,
+    backgroundColor: REG_COLOUR[reg],
+    data: hs.map(h => {
+      const yKey = `y_${sp.target}_${h}m`;
+      const sub = cRows.filter(r => r.macro_region === reg && r[yKey] !== null && r[yKey] !== undefined);
+      return sub.length ? sub.filter(r => r[yKey] === 1).length / sub.length : null;
+    }),
+  }));
+  if (f.region === 'All') {
+    datasets.unshift({
+      label: 'Global',
+      backgroundColor: '#4121A9',
+      data: hs.map(h => {
+        const yKey = `y_${sp.target}_${h}m`;
+        const sub = cRows.filter(r => r[yKey] !== null && r[yKey] !== undefined);
+        return sub.length ? sub.filter(r => r[yKey] === 1).length / sub.length : null;
+      }),
+    });
+  }
+  $('hHorizonTitle').textContent = `${sp.label}: conversion across 6, 12, 18, 24 months`;
+  draw('cHorizon', {type: 'bar', data: {labels: hs.map(h => `${h} months`), datasets}, options: {scales: {y: pctAxis}}});
+  $('horizonNote').textContent = `Share of right-censored ${sp.label} clients reaching and holding ${sp.target}+ seats for 30 days within each window.`;
+
+  // Chart 2: Conversion by starting seat count
+  const seatGroups = sp.seatsKey === 'seats_d60'
+    ? [{lbl: '1 seat', fn: r => r.seats_d60 === 1}, {lbl: '2 seats', fn: r => r.seats_d60 === 2}, {lbl: '3 seats', fn: r => r.seats_d60 === 3}]
+    : [{lbl: '5 seats', fn: r => r.seats_at_t0 === 5}, {lbl: '6 seats', fn: r => r.seats_at_t0 === 6}, {lbl: '7 seats', fn: r => r.seats_at_t0 === 7}, {lbl: '8–9 seats', fn: r => r.seats_at_t0 >= 8}];
+  const sg = seatGroups.map(g => {
+    const sub = eRows.filter(g.fn), wk = sub.filter(r => r[yk] === 1).length;
+    return {lbl: `${g.lbl} (${sub.length})`, n: sub.length, rate: sub.length ? wk / sub.length : null, _small: sub.length < MIN_TEST};
+  });
+  $('hStartTitle').textContent = `${f.horizon}m conversion by starting seat count`;
+  draw('cStartSeats', {type: 'bar', data: {labels: sg.map(x => x.lbl), datasets: [{label: `${f.horizon}m conversion`, data: sg.map(x => x.rate), backgroundColor: sg.map(x => x._small ? GREY : PALETTE[0])}]},
+    options: {plugins: {legend: {display: false}}, scales: {y: pctAxis}}});
+  $('startNote').textContent = `Starting seat count at the end of the 60-day entry hold. Bars under ${MIN_TEST} eligible clients are shown in grey.`;
+
+  // Summary table across 6/12/18/24m
+  $('ovTableSpan').textContent = `${sp.label} · ${f.region === 'All' ? 'All regions' : f.region}`;
+  const tRows = hs.map(h => {
+    const yKey = `y_${sp.target}_${h}m`, cKey = `churn_${h}m`;
+    const sub = cRows.filter(r => r[yKey] !== null && r[yKey] !== undefined);
+    const wk = sub.filter(r => r[yKey] === 1).length, sn = sub.length, r0 = sn ? wk / sn : NaN;
+    const [lo, hi] = wilson(wk, sn);
+    const wm = sub.filter(r => r[yKey] === 1).map(r => r[mk]);
+    const ch = sub.filter(r => r[cKey] === 1).length;
+    return {h: `${h} months`, n: sn, k: wk, rate: r0, ci: sn ? `${pct(lo)} – ${pct(hi)}` : '–', med: median(wm), churn: sn ? ch / sn : NaN, status: wk >= 15 ? 'Modelled' : 'Descriptive (<15)'};
+  });
+  table($('tOverview'), [
+    {k: 'h', label: 'Horizon'},
+    {k: 'n', label: 'Eligible', n: 1, f: v => fmt(v)},
+    {k: 'k', label: 'Winners', n: 1, f: v => fmt(v)},
+    {k: 'rate', label: 'Conversion rate', n: 1, f: v => pct(v)},
+    {k: 'ci', label: '95% Wilson CI'},
+    {k: 'med', label: 'Median months', n: 1, f: v => fmt(v, 1)},
+    {k: 'churn', label: 'Churned in window', n: 1, f: v => pct(v)},
+    {k: 'status', label: 'Modeling gate', f: v => `<span class="badge ${v === 'Modelled' ? 'b-ok' : 'b-warn'}">${esc(v)}</span>`},
+  ], tRows);
+}
+
+// ---------------- Insights
+function insightCard(title, text, evidence, link) {
+  return `<div class="card ins"><div class="card-body"><div class="ins-top"><h4>${esc(title)}</h4><span class="badge b-blue">${esc(evidence)}</span></div><p>${text}</p>`
+    + (link ? `<span class="ins-link" onclick="go('${link}')">See the detail <i class="fa-solid fa-arrow-right"></i></span>` : '') + '</div></div>';
+}
+function summarizeDim(rows, key, yk, label) {
+  const g = [...groupBy(rows, r => r[key] || 'Unknown')].map(([k, a]) => ({k, n: a.length, w: a.filter(r => r[yk] === 1).length, rate: a.filter(r => r[yk] === 1).length / a.length}));
+  const test = chi2TestGroups(g.map(x => ({k: x.w, n: x.n})));
+  const named = g.filter(x => x.n >= MIN_NAME && x.k !== 'Unknown').sort((a, b) => b.rate - a.rate);
+  if (named.length < 2) return {text: `Fewer than two ${label} groups have ${MIN_NAME}+ eligible clients in this view, so none is named highest or lowest.`, ev: `n < ${MIN_NAME}`};
+  const hi = named[0], lo = named.at(-1);
+  const diffTxt = test && test.p < 0.05 ? `Differences across ${label} are statistically significant (p = ${pfmt(test.p)}).` : `Across groups with n &ge; ${MIN_TEST}, the difference does not reach p &lt; 0.05 (p = ${test ? pfmt(test.p) : '–'}).`;
+  return {
+    text: `<b>${esc(hi.k)}</b> shows the highest conversion at <b>${pct(hi.rate)}</b> (${hi.w}/${hi.n}), compared with <b>${esc(lo.k)}</b> at <b>${pct(lo.rate)}</b> (${lo.w}/${lo.n}). ${diffTxt}`,
+    ev: `${named.length} groups with n >= ${MIN_NAME}${test ? ' · p=' + pfmt(test.p) : ''}`,
+  };
+}
+function rInsights(f, cRows, eRows) {
+  const sp = COHORT_SPEC[f.cohort], yk = `y_${sp.target}_${f.horizon}m`;
+  $('insFilters').innerHTML = `<i class="fa-solid fa-filter"></i> Showing <b>${esc(filtText(f))}</b> (${fmt(eRows.length)} eligible clients).`;
+
+  const cards = [];
+  // 1. Regional split
+  const apac = eRows.filter(r => r.macro_region === 'APAC'), amer = eRows.filter(r => r.macro_region === 'AMER/EMEA');
+  const regT = chi2TestGroups([{k: apac.filter(r => r[yk] === 1).length, n: apac.length}, {k: amer.filter(r => r[yk] === 1).length, n: amer.length}]);
+  if (apac.length >= MIN_TEST && amer.length >= MIN_TEST) {
+    const rA = apac.filter(r => r[yk] === 1).length / apac.length, rM = amer.filter(r => r[yk] === 1).length / amer.length;
+    const verdict = regT && regT.p < 0.05 ? `<b>AMER/EMEA (${pct(rM)}) and APAC (${pct(rA)}) differ significantly</b> (p = ${pfmt(regT.p)}).` : `AMER/EMEA (${pct(rM)}) vs APAC (${pct(rA)}) do not differ significantly in this view (p = ${regT ? pfmt(regT.p) : '–'}).`;
+    cards.push(insightCard('Regional comparison (APAC vs AMER/EMEA)', verdict, `APAC n=${apac.length} · AMER/EMEA n=${amer.length}`, 'overview'));
+  } else {
+    cards.push(insightCard('Regional comparison', `One or both macro-regions have fewer than ${MIN_TEST} eligible clients in the current filters.`, `n < ${MIN_TEST}`, 'overview'));
+  }
+
+  // 2. Custom Division
+  const dv = summarizeDim(eRows, 'custom_division', yk, 'Custom Division');
+  cards.push(insightCard('Custom Division (HubSpot)', dv.text, dv.ev, 'profile'));
+
+  // 3. Industry
+  const ind = summarizeDim(eRows, 'industry_group', yk, 'Industry Group');
+  cards.push(insightCard('Industry Group', ind.text, ind.ev, 'profile'));
+
+  // 4. Starting JP Category
+  const role = summarizeDim(eRows, 'start_jp_category', yk, 'Starting JP Category');
+  cards.push(insightCard('Starting Role (JP Category)', role.text, role.ev, 'profile'));
+
+  // 5. Enriched Size Layer (strictly researched clients)
+  const szRows = eRows.filter(r => r.emp_band && r.emp_band !== 'Unknown');
+  const sz = summarizeDim(szRows, 'emp_band', yk, 'Company Size');
+  cards.push(insightCard('Company Size (Researched Subset Only)', sz.text + ` <i>(Scoped strictly to ${fmt(szRows.length)} researched clients to prevent survivorship bias.)</i>`, sz.ev, 'profile'));
+
+  // 6. Active Lookalikes summary
+  const lk = getLookalikeRows(f), strong = lk.filter(r => r[sp.lkPrefix + '_tier'] === 'Strong Match');
+  const topDivLk = [...groupBy(strong, r => r.custom_division)].map(([k, a]) => ({k, n: a.length})).sort((a, b) => b.n - a.n).slice(0, 3).map(x => `${x.k} (${x.n})`).join(', ');
+  cards.push(insightCard('Current Active Lookalike Pool', `<b>${fmt(strong.length)}</b> of ${fmt(lk.length)} active clients in this seat band are rated <b>Strong Match</b> for the ${esc(sp.label)} ICP.${topDivLk ? ' Largest pockets: ' + esc(topDivLk) + '.' : ''}`, `${fmt(strong.length)} Strong Matches`, 'lookalikes'));
+
+  $('insBox').innerHTML = cards.join('');
+}
+
+// ---------------- ICP Profile
+function buildTraitStats(rows, col, yk, topN = null, skipUnknown = false) {
+  const pool = skipUnknown ? rows.filter(r => r[col] && r[col] !== 'Unknown') : rows;
+  const N = pool.length, K = pool.filter(r => r[yk] === 1).length, base = N ? K / N : NaN;
+  let g = [...groupBy(pool, r => r[col] || 'Unknown')].map(([lvl, a]) => {
+    const n = a.length, w = a.filter(r => r[yk] === 1).length, rate = n ? w / n : NaN;
+    const [lo, hi] = wilson(w, n);
+    const t = chi2TestGroups([{k: w, n}, {k: K - w, n: N - n}]);
+    return {level: lvl, n, w, rate, ci: n ? `${pct(lo)} – ${pct(hi)}` : '–', base, lift: base > 0 ? rate / base : NaN, p: t ? t.p : NaN, _small: n < MIN_TEST};
+  });
+  g.sort((a, b) => b.n - a.n);
+  if (topN) g = g.slice(0, topN);
+  g.sort((a, b) => (a._small !== b._small ? (a._small ? 1 : -1) : b.rate - a.rate));
+  return {rows: g, base, N, K};
+}
+function rProfile(f, cRows, eRows) {
+  const sp = COHORT_SPEC[f.cohort], yk = `y_${sp.target}_${f.horizon}m`;
+  const fullRate = eRows.length ? eRows.filter(r => r[yk] === 1).length / eRows.length : NaN;
+  $('profInfo').innerHTML = `<i class="fa-solid fa-sitemap"></i> Profiling <b>${esc(sp.label)}</b> at <b>${f.horizon} months</b> (${fmt(eRows.length)} eligible clients, base rate <b>${pct(fullRate)}</b>). All charts recalculate live with the filters above.`;
+
+  const hBar = (canvasId, stats, label) => {
+    draw(canvasId, {
+      type: 'bar',
+      data: {
+        labels: stats.rows.map(r => `${r.level} (${r.n})`),
+        datasets: [{label, data: stats.rows.map(r => r.rate), backgroundColor: stats.rows.map(r => r._small ? GREY : PALETTE[0])}],
+      },
+      options: {indexAxis: 'y', plugins: {legend: {display: false}}, scales: {x: pctAxis}},
+    });
+  };
+
+  hBar('cDiv', buildTraitStats(eRows, 'custom_division', yk, 14, false), `${f.horizon}m conversion`);
+  hBar('cInd', buildTraitStats(eRows, 'industry_group', yk, 14, false), `${f.horizon}m conversion`);
+  hBar('cRole', buildTraitStats(eRows, 'start_jp_category', yk, 12, false), `${f.horizon}m conversion`);
+
+  // Enriched Size Layer: strictly researched clients with known emp_band
+  const szOrder = ['1-10', '11-50', '51-200', '201+'];
+  const szPool = eRows.filter(r => r.emp_band && r.emp_band !== 'Unknown');
+  const szRate = szPool.length ? szPool.filter(r => r[yk] === 1).length / szPool.length : NaN;
+  $('sizeWarn').innerHTML = `<i class="fa-solid fa-shield-halved"></i> <b>Survivorship guard:</b> ${fmt(szPool.length)} of ${fmt(eRows.length)} eligible clients have researched employee counts. Researched subset base rate is <b>${pct(szRate)}</b> vs <b>${pct(fullRate)}</b> full cohort — compare bands strictly against the researched base rate.`;
+  const szRows = szOrder.map(b => {
+    const sub = szPool.filter(r => r.emp_band === b), w = sub.filter(r => r[yk] === 1).length;
+    return {level: `${b} (${sub.length})`, n: sub.length, rate: sub.length ? w / sub.length : null, _small: sub.length < MIN_TEST};
+  });
+  draw('cSize', {
+    type: 'bar',
+    data: {labels: szRows.map(r => r.level), datasets: [{label: `${f.horizon}m conversion`, data: szRows.map(r => r.rate), backgroundColor: szRows.map(r => r._small ? GREY : PALETTE[1])}]},
+    options: {plugins: {legend: {display: false}}, scales: {y: pctAxis}},
+  });
+
+  // Detail table
+  const dim = $('profDim').value;
+  const skipU = ['emp_band', 'revenue_band', 'strategic_tier_clean'].includes(dim);
+  const st = buildTraitStats(eRows, dim, yk, null, skipU);
+  $('profTblSpan').textContent = `${fmt(st.N)} eligible · base rate ${pct(st.base)}`;
+  table($('tProfile'), [
+    {k: 'level', label: 'Group'},
+    {k: 'n', label: 'Eligible', n: 1, f: v => fmt(v)},
+    {k: 'w', label: 'Winners', n: 1, f: v => fmt(v)},
+    {k: 'rate', label: 'Conversion rate', n: 1, f: v => pct(v)},
+    {k: 'ci', label: '95% Wilson CI'},
+    {k: 'lift', label: 'Lift vs avg', n: 1, f: v => Number.isNaN(v) ? '–' : fmt(v, 2) + 'x'},
+    {k: 'p', label: 'Chi-sq p', n: 1, f: v => pfmt(v)},
+  ], st.rows);
+}
+$('profDim').onchange = () => render();
+
+// ---------------- Historical Winners
+let winSortKey = 'months', winSortDir = 1;
+function getWinnerRows(f, cRows) {
+  const sp = COHORT_SPEC[f.cohort], mk = `months_to_${sp.target}`, incEver = $('winEver').checked && f.cohort === '1-3_20';
+  const q = $('winSearch').value.trim().toLowerCase();
+  return cRows.filter(r => r[mk] !== null && r[mk] !== undefined && (incEver || r[mk] <= 24.0))
+    .map(r => ({
+      ...r,
+      months: r[mk],
+      seats_start: r[sp.seatsKey],
+      window_tag: r[mk] <= 6 ? '≤6m' : r[mk] <= 12 ? '≤12m' : r[mk] <= 18 ? '≤18m' : r[mk] <= 24 ? '≤24m' : '>24m (Ref)',
+    }))
+    .filter(r => !q || [r.client_name, r.shortcode, r.custom_division, r.industry_group, r.start_jp_category, r.country].join(' ').toLowerCase().includes(q))
+    .sort((a, b) => { const x = a[winSortKey] ?? '', y = b[winSortKey] ?? ''; return x === y ? 0 : (x > y ? 1 : -1) * winSortDir; });
+}
+const WIN_COLS = [
+  {k: 'client_name', label: 'Client Name'},
+  {k: 'shortcode', label: 'Shortcode'},
+  {k: 'window_tag', label: 'Window', f: v => `<span class="badge ${v.startsWith('≤') ? 'b-ok' : 'b-no'}">${esc(v)}</span>`},
+  {k: 'months', label: 'Months to hit', n: 1, f: v => fmt(v, 1)},
+  {k: 'seats_start', label: 'Anchor seats', n: 1, f: v => fmt(v)},
+  {k: 'peak_seats', label: 'Peak seats', n: 1, f: v => fmt(v)},
+  {k: 'current_seats', label: 'Current seats', n: 1, f: v => fmt(v)},
+  {k: 'macro_region', label: 'Region'},
+  {k: 'country', label: 'Country'},
+  {k: 'custom_division', label: 'Custom Division'},
+  {k: 'industry_group', label: 'Industry'},
+  {k: 'start_jp_category', label: 'Starting Role'},
+  {k: 'emp_band', label: 'Size (ex-CS)'},
+  {k: 'revenue_band', label: 'Revenue USD'},
+  {k: 't0', label: 'Anchor date'},
+];
+function rWinners(f, cRows) {
+  const sp = COHORT_SPEC[f.cohort];
+  $('winEverWrap').style.display = f.cohort === '1-3_20' ? '' : 'none';
+  const rows = getWinnerRows(f, cRows);
+  $('winInfo').innerHTML = `<i class="fa-solid fa-trophy"></i> Every confirmed 2021+ client in <b>${esc(sp.label)}</b> that reached and held ${sp.target}+ seats for &ge;30 days within 24 months${f.cohort === '1-3_20' ? ' (toggle checkbox to include post-24m hits)' : ''}.`;
+  $('winTitle').textContent = `Confirmed winners: ${sp.label}`;
+  $('winSub').textContent = `${fmt(rows.length)} winners · click column to sort`;
+  table($('tWinners'), WIN_COLS, rows, {sortable: true, onSort: k => { winSortDir = winSortKey === k ? -winSortDir : (k === 'months' ? 1 : -1); winSortKey = k; render(); }});
+}
+$('winSearch').oninput = () => render();
+$('winEver').onchange = () => render();
+
+// ---------------- Current Lookalikes
+let lkSortKey = 'lk_score', lkSortDir = -1;
+function getFilteredLookalikes(f) {
+  const sp = COHORT_SPEC[f.cohort], lk = getLookalikeRows(f);
+  const tier = $('lkTier').value, heldOnly = $('lkHeld60').checked, neverHit = $('lkNeverHit').checked;
+  const q = ($('lkSearch').value || $('topSearch').value).trim().toLowerCase();
+  const scoreKey = sp.lkPrefix + '_score', tierKey = sp.lkPrefix + '_tier', traitsKey = sp.lkPrefix + '_matching_traits', twinsKey = sp.lkPrefix + '_top3_twins';
+  const p24Key = sp.propPrefix ? sp.propPrefix + '_24m_p' : null, b24Key = sp.propPrefix ? sp.propPrefix + '_24m_band' : null, w24Key = sp.propPrefix ? sp.propPrefix + '_24m_why' : null;
+  return lk.map(r => ({
+    ...r,
+    lk_score: r[scoreKey],
+    lk_tier: r[tierKey],
+    lk_traits: r[traitsKey],
+    lk_twins: r[twinsKey],
+    p24: p24Key ? r[p24Key] : null,
+    b24: b24Key ? r[b24Key] : null,
+    w24: w24Key ? r[w24Key] : '',
+  })).filter(r => {
+    if (tier !== 'All' && r.lk_tier !== tier) return false;
+    if (heldOnly && !r.held_60d_in_band) return false;
+    if (neverHit && r[sp.everKey]) return false;
+    if (q && ![r.client_name, r.shortcode, r.custom_division, r.industry_group, r.start_jp_category, r.lk_twins, r.lk_traits].join(' ').toLowerCase().includes(q)) return false;
+    return true;
+  }).sort((a, b) => {
+    const x = a[lkSortKey] ?? -1, y = b[lkSortKey] ?? -1;
+    return x === y ? 0 : (x > y ? 1 : -1) * lkSortDir;
+  });
+}
+const LK_COLS = [
+  {k: 'client_name', label: 'Client Name'},
+  {k: 'shortcode', label: 'Shortcode'},
+  {k: 'current_seats', label: 'Seats', n: 1, f: v => fmt(v)},
+  {k: 'combined_icp_index', label: 'ICP Index', n: 1, f: v => fmt(v, 1)},
+  {k: 'lk_score', label: 'Lookalike', n: 1, f: v => fmt(v, 1)},
+  {k: 'lk_tier', label: 'Match Tier', f: v => tierBadge(v)},
+  {k: 'p24', label: '24m Prop.', n: 1, f: v => pct(v)},
+  {k: 'b24', label: 'Prop. Band', f: v => bandBadge(v)},
+  {k: 'custom_division', label: 'Custom Div'},
+  {k: 'industry_group', label: 'Industry'},
+  {k: 'country', label: 'Country'},
+  {k: 'emp_band', label: 'Size (ex-CS)'},
+  {k: 'go_optimistic_add', label: 'Opt. Upside'},
+  {k: 'lk_traits', label: 'Matching Traits', cls: 'wrap-col'},
+  {k: 'lk_twins', label: 'Top 3 Historical Twins', cls: 'wrap-col'},
+];
+function rLookalikes(f) {
+  const sp = COHORT_SPEC[f.cohort];
+  const allBand = getLookalikeRows(f);
+  const rows = getFilteredLookalikes(f);
+  const scoreKey = sp.lkPrefix + '_tier';
+  $('lkInfo').innerHTML = `<i class="fa-solid fa-bullseye"></i> Scoring <b>${fmt(allBand.length)}</b> current active <b>${sp.lkSrc === 'lookalikes_1_3' ? '1–3 seat' : '5–9 seat'}</b> clients against the <b>${esc(sp.label)}</b> ICP. Showing <b>${fmt(rows.length)}</b> after shortlist toggles.`;
+  $('lkTitle').textContent = `Current active lookalikes: ${sp.label}`;
+  $('lkSub').textContent = `${fmt(rows.length)} active clients · sorted by ${lkSortKey}`;
+
+  // Chart 1: Tier by macro-region
+  const tiers = ['Strong Match', 'Moderate Match', 'Low Match'];
+  draw('cLkTier', {
+    type: 'bar',
+    data: {
+      labels: MACRO_REGS,
+      datasets: tiers.map(t => ({label: t, backgroundColor: TIER_COLOUR[t], data: MACRO_REGS.map(reg => rows.filter(r => r.macro_region === reg && r.lk_tier === t).length)})),
+    },
+    options: {scales: {x: {stacked: true}, y: {stacked: true, title: {display: true, text: 'Active clients'}}}},
+  });
+
+  // Chart 2: Strong matches by Custom Division (top 12)
+  const strong = rows.filter(r => r.lk_tier === 'Strong Match');
+  const divCnts = [...groupBy(strong, r => r.custom_division || 'Unknown')].map(([k, a]) => ({k, n: a.length})).sort((a, b) => b.n - a.n).slice(0, 12);
+  draw('cLkDiv', {
+    type: 'bar',
+    data: {labels: divCnts.map(x => x.k), datasets: [{label: 'Strong Matches', data: divCnts.map(x => x.n), backgroundColor: PALETTE[1]}]},
+    options: {indexAxis: 'y', plugins: {legend: {display: false}}, scales: {x: {beginAtZero: true, title: {display: true, text: 'Strong Match clients'}}}},
+  });
+
+  table($('tLookalikes'), LK_COLS, rows, {sortable: true, onSort: k => { lkSortDir = lkSortKey === k ? -lkSortDir : -1; lkSortKey = k; render(); }});
+}
+$('lkSearch').oninput = () => render();
+$('lkTier').onchange = () => render();
+$('lkHeld60').onchange = () => render();
+$('lkNeverHit').onchange = () => render();
+$('topSearch').oninput = () => { $('lkSearch').value = $('topSearch').value; if (page !== 'lookalikes') go('lookalikes'); else render(); };
+
+// ---------------- Stats & Method
+function rMethod(f, cRows, eRows) {
+  const sp = COHORT_SPEC[f.cohort], yk = `y_${sp.target}_${f.horizon}m`;
+  const testDefs = [
+    ['Macro-region (APAC vs AMER/EMEA)', eRows.filter(r => r.macro_region === 'APAC' || r.macro_region === 'AMER/EMEA'), r => r.macro_region],
+    ['Custom Division (HubSpot)', eRows, r => r.custom_division],
+    ['Industry Group (18-group taxonomy)', eRows, r => r.industry_group],
+    ['Starting JP Category', eRows, r => r.start_jp_category],
+    ['Starting Seat Count (at end of 60d hold)', eRows, r => String(r[sp.seatsKey])],
+    ['Company Size Band (researched clients only)', eRows.filter(r => r.emp_band && r.emp_band !== 'Unknown'), r => r.emp_band],
+  ];
+  $('statBox').innerHTML = testDefs.map(([title, pool, fn]) => {
+    const g = [...groupBy(pool, fn)].map(([k, a]) => ({name: k, k: a.filter(r => r[yk] === 1).length, n: a.length}));
+    const t = chi2TestGroups(g);
+    if (!t) return `<div class="stat"><h4>${esc(title)}</h4><div class="reading">Not tested (fewer than two groups with n &ge; ${MIN_TEST} or zero variance).</div></div>`;
+    const sig = t.p < 0.05;
+    return `<div class="stat"><h4>${esc(title)}</h4><div class="reading">${sig ? 'Conversion rates differ significantly across groups.' : 'No statistically significant difference detected across groups (p &ge; 0.05).'}</div>`
+      + `<div class="note">Pearson chi-square &chi;&sup2; = ${fmt(t.stat, 2)}, df = ${t.df}, p = <b>${pfmt(t.p)}</b> · ${t.k} groups tested (total n = ${fmt(t.N)}; groups with n &lt; ${MIN_TEST} excluded).</div></div>`;
+  }).join('');
+
+  table($('tModels'), [
+    {k: 'model', label: 'Model'},
+    {k: 'grain', label: 'Grain'},
+    {k: 'rows', label: 'Rows', n: 1, f: v => fmt(v)},
+    {k: 'positives', label: 'Positives', n: 1, f: v => fmt(v)},
+    {k: 'base_rate', label: 'Base rate', n: 1, f: v => pct(v)},
+    {k: 'status', label: 'Status', f: v => `<span class="badge ${v === 'Fitted' ? 'b-ok' : 'b-warn'}">${esc(v)}</span>`},
+    {k: 'cv_auc_lr', label: 'LR CV AUC', n: 1, f: v => fmt(v, 3)},
+    {k: 'cv_auc_lgbm', label: 'LGBM AUC', n: 1, f: v => fmt(v, 3)},
+    {k: 'rate_low', label: 'Low band', n: 1, f: v => pct(v)},
+    {k: 'rate_med', label: 'Med band', n: 1, f: v => pct(v)},
+    {k: 'rate_high', label: 'High band', n: 1, f: v => pct(v)},
+  ], D.model_checks || []);
+}
+
+// ---------------- QA
+function rQa() {
+  const aud = (M.mystaff_audit || {});
+  const pMean = aud.primary_alignment ? pct(aud.primary_alignment.mean_share, 0) : '–';
+  const fMean = aud.fallback_alignment ? pct(aud.fallback_alignment.mean_share, 0) : '–';
+  $('qaIndustryAudit').innerHTML = `<i class="fa-solid fa-shield-halved"></i> <b>MyStaff Industry Alignment Guard:</b> Active source = <b>${esc(aud.industry_source_used || 'unknown')}</b>. Primary 12142026 Industry Hubspot scored <b>${pMean}</b> on client-name sanity checks (failed &ge;60% gate) and was automatically replaced with verified 10052026 Industry (<b>${fMean}</b> match), while keeping fresh <code>Custom_Division (Hubspot)</code>, Active, Internal, and Office fields from 12142026.`;
+
+  const missPct = (arr, col, extra = []) => {
+    if (!arr.length) return NaN;
+    const bad = new Set(['Unknown', '', ...extra]);
+    return arr.filter(r => r[col] === null || r[col] === undefined || bad.has(String(r[col]).trim())).length / arr.length;
+  };
+  const c13_24 = D.rows.filter(r => r.elig_24m === 1);
+  const c59_24 = D.cohort_5_9_rows.filter(r => r.elig_24m === 1);
+  const covDefs = [
+    ['Core', 'Country', 'country', []],
+    ['Core', 'Macro Region (APAC / AMER-EMEA)', 'macro_region', ['Other/Unknown']],
+    ['Core', 'Custom Division (HubSpot)', 'custom_division', []],
+    ['Core', 'Industry Group (18-group)', 'industry_group', []],
+    ['Core', 'Starting JP Category', 'start_jp_category', []],
+    ['Core', 'Starting JP Title Base', 'start_jp_title_base', []],
+    ['Size Layer', 'Company Size (Employees, ex-CS)', 'emp_band', []],
+    ['Size Layer', 'Annual Revenue (USD)', 'revenue_band', []],
+    ['Size Layer', 'Strategic Tier (Researched)', 'strategic_tier_clean', []],
+  ];
+  const covRows = covDefs.map(([layer, feat, col, ex]) => ({
+    layer, feat,
+    m13_all: missPct(D.rows, col, ex),
+    m13_24: missPct(c13_24, col, ex),
+    m59_24: missPct(c59_24, col, ex),
+    m_act13: missPct(D.lookalikes_1_3, col, ex),
+    m_act59: missPct(D.lookalikes_5_9, col, ex),
+  }));
+  const missFmt = v => `<span class="badge ${v <= 0.05 ? 'b-ok' : v <= 0.25 ? 'b-warn' : 'b-no'}">${pct(v)}</span>`;
+  table($('tCoverage'), [
+    {k: 'layer', label: 'Layer'},
+    {k: 'feat', label: 'Feature'},
+    {k: 'm13_all', label: '1–3 All (1,428)', n: 1, f: missFmt},
+    {k: 'm13_24', label: '1–3 24m Elig (868)', n: 1, f: missFmt},
+    {k: 'm59_24', label: '5–9 24m Elig (215)', n: 1, f: missFmt},
+    {k: 'm_act13', label: 'Active 1–3 (682)', n: 1, f: missFmt},
+    {k: 'm_act59', label: 'Active 5–9 (142)', n: 1, f: missFmt},
+  ], covRows);
+
+  table($('tQa'), [
+    {k: 'step', label: 'Step'},
+    {k: 'rows', label: 'Rows', n: 1, f: v => fmt(v)},
+    {k: 'note', label: 'Detail'},
+  ], D.qa || []);
+}
+
+// ---- CSV export buttons & filter wiring
+$('btnCsvCohort').onclick = () => {
+  const f = filt(), rows = getCohortRows(f);
+  const cols = ['shortcode', 'client_name', 'macro_region', 'country', 'custom_division', 'industry_group', 'start_jp_category', 'start_jp_title_base', 'emp_band', 'revenue_band', 'peak_seats', 'current_seats', 'months_to_5', 'months_to_20'].map(k => ({k, label: k}));
+  download(`icp_cohort_${f.cohort}.csv`, rows, cols);
+};
+$('btnCsvWin').onclick = () => { const f = filt(); download(`icp_winners_${f.cohort}.csv`, getWinnerRows(f, getCohortRows(f)), WIN_COLS.map(c => ({k: c.k, label: c.label}))); };
+$('btnCsvLook').onclick = $('btnCsvLk2').onclick = () => { const f = filt(); download(`icp_lookalikes_${f.cohort}.csv`, getFilteredLookalikes(f), LK_COLS.map(c => ({k: c.k, label: c.label}))); };
+document.querySelectorAll('#filters select').forEach(s => s.onchange = () => render());
+$('btnReset').onclick = () => {
+  $('fReg').value = 'All'; $('fDiv').value = 'All'; $('fInd').value = 'All'; $('fTitle').value = 'All'; $('fSize').value = 'All';
+  $('fCohort').value = '1-3_5'; $('fHorizon').value = '24';
+  render();
+};
+
+render();
+</script>
+</body>
+</html>
