@@ -68,6 +68,11 @@ CLIENT_PROPENSITY_DATA = CLIENT_PROPENSITY / "Data"
 YOGA_INPUTS = CLIENT_PROPENSITY_DATA / "Yoga"                     # AMER / APAC growth-opportunity research files
 CLIENT_SIZE_OUT = CLIENT_PROPENSITY_DATA / "client_size"
 
+# ---------------------------------------------------------------- ICP Analytics
+ICP = PROJECTS / "ICP"
+ICP_DATA = ICP / "Data"
+ICP_OUT = ICP / "Outputs"
+
 
 def lead_list(name: str) -> dict:
     """Every folder one lead list uses (its settings: Marketing Intelligence/lead_lists/<name>/list.toml)."""
