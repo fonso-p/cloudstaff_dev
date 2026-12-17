@@ -5,6 +5,7 @@
 - **Active roadmap, Schema v3 rules, and checklist:** read **[`PLAN.md`](PLAN.md)** first.
 - **Data dictionary (`labels.parquet`):** [`LABEL_CATALOG.md`](LABEL_CATALOG.md).
 - **2026 LLM run archive & wave log:** [`FULL_RUN.md`](FULL_RUN.md).
+- **HubSpot SQL database (replaces the Excel export; backfill from 2021):** [`DB_BACKFILL_PLAN.md`](DB_BACKFILL_PLAN.md). Ask the user before running any query against it.
 - **Sub-tools:** [`models/README.md`](models/README.md) (ML training table & Tier 1/2 model scripts), [`explorer/README.md`](explorer/README.md) (Client Thread Explorer HTML), [`labeler/README.md`](labeler/README.md) (local hand-labelling web app).
 - **Broader repo context:** `data_engineering/CATALOG.md` (HubSpot section).
 
@@ -39,6 +40,14 @@
   - a re-run on 2026-12-17 was still in that step at handoff.
   - `train_v1.parquet` is still the 2026-12-16 10:03 build.
 - **Next step:** after relabelling the affected `g091–g110` rows (and merging/re-freezing `labels_v1`), rebuild `train_v1.parquet` with `-X faulthandler` (recording exit code / checking memory if it dies again) and rebuild `work/features/` (`build_features.py`).
+
+### 4. HubSpot SQL database backfill (planned, not started)
+
+- **Plan:** [`DB_BACKFILL_PLAN.md`](DB_BACKFILL_PLAN.md).
+- **Done 2026-12-17:** schema checks; the Sep 2026 pilot pull, which found 99.6–100% of Excel records in the database; and an Excel-row → `EngagementId` mapping test (99.3% of labelled threads with Sep rows map fully).
+- **Not started:** full pulls (about 5.5 h for 2026, about 23 h for 2021–25), label carry-over, and the pipeline rebuild on database data.
+- **Waiting on the user:** the open questions in plan §7, and approval before any query.
+- **Code location:** the extractor (`src/cloudstaff_dev/hubspot_db/`) is committed on branch `hubspot-db-icp-catalog` (commit 6480ed4). It is not on this branch yet.
 
 ---
 
