@@ -88,7 +88,7 @@ Standalone text-to-numeric parser producing external company size/revenue bracke
 
 ### 1.3 ICP Analytics: Cohort Profiling, Propensity & Weighted Gower Lookalikes (`ICP/`)
 
-*(Note: `ICP/` and `tests/test_icp_pipeline.py` are currently untracked in git.)* Leak-free, survivorship-bias-guarded Ideal Customer Profile analysis (`icp-v1.0`) answering who scales from `1–3` to `5+`/`20+` and `5–9` to `20+` seats over 6/12/18/24 months.
+Leak-free, survivorship-bias-guarded Ideal Customer Profile analysis (`icp-v1.0`) answering who scales from `1–3` to `5+`/`20+` and `5–9` to `20+` seats over 6/12/18/24 months.
 
 - **Target / Outcome:**
   - **Cohort A (`1-3 -> 5+`) & Cohort B (`1-3 -> 20+`):** Accounts starting `>= 2021-01-01` holding 1–3 seats consecutively through day 60 (`seats_d30 in [1,3]`, `seats_d60 in [1,3]`, `max_seats_0_60d <= 3`, `min_seats_30_60d >= 1`; anchor `t0 = start_date + 60d`), reaching a `>=30d` held run at `5+` or `20+` within `h in {6, 12, 18, 24}` months after `t0`.

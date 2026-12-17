@@ -46,14 +46,14 @@ Full cards with inputs, outputs, and CLI commands live in [`catalog/projects_map
 
 | Directory | Status | Role | Catalog Card | Primary Local Doc |
 |---|---|---|---|---|
-| `src/cloudstaff_dev/` | Production | Shared Python package (`common`, `signals`, `leads`, `scoring`, `dashboards`) | [§1](catalog/projects_map.md#1-srccloudstaff_dev) | [Root `README.md`](../README.md) |
+| `src/cloudstaff_dev/` | Production | Shared Python package (`common`, `signals`, `leads`, `scoring`, `dashboards`, `hubspot_db`) | [§1](catalog/projects_map.md#1-srccloudstaff_dev) | [Root `README.md`](../README.md) |
 | `references/` | Production | Canonical lookup CSVs (18-group industry, UK SIC crosswalk, JP Category imputation) | [§2](catalog/projects_map.md#2-references) | [`references/README.md`](../references/README.md) |
 | `tests/` | Production | 57 stdlib `unittest` / `pytest` unit tests (zero network/DB deps) | [§3](catalog/projects_map.md#3-tests) | [`tests/`](../tests/) |
 | `.claude/` | Production | Repo-root `cs-dashboard` skill, Design System `tokens.css`, logo, `check_page.py` | [§4](catalog/projects_map.md#4-claude) | [`cs-dashboard/SKILL.md`](../.claude/skills/cs-dashboard/SKILL.md) |
 | `Marketing Intelligence/` | Active (+ Archived) | Account Priority v0.4, EMEA Lead Grading (`lead_lists/apollo_emea/`), and mock `archive/` | [§5](catalog/projects_map.md#5-marketing-intelligence) | [`Marketing Intelligence/README.md`](../Marketing%20Intelligence/README.md) |
 | `News Scraper/` | Active | Docs, sample CSVs, and gold/synthetic eval harnesses for `cloudstaff_dev.signals` | [§6](catalog/projects_map.md#6-news-scraper) | [`News Scraper/README.md`](../News%20Scraper/README.md) |
 | `Client Propensity/` | Active | Growth/expansion propensity (`propensity-v1.2`) + `client_size.py`; feeds Fit scores to MI | [§7](catalog/projects_map.md#7-client-propensity) | [`Client Propensity/README.md`](../Client%20Propensity/README.md) |
-| `ICP/` | Active *(untracked)* | Leak-free ICP cohorts, LR/LGBM benchmarks & Weighted Gower lookalikes (`icp-v1.0`) | [§8](catalog/projects_map.md#8-icp) | [`ICP/DOCUMENTATION.md`](../ICP/DOCUMENTATION.md) |
+| `ICP/` | Active | Leak-free ICP cohorts, LR/LGBM benchmarks & Weighted Gower lookalikes (`icp-v1.0`) | [§8](catalog/projects_map.md#8-icp) | [`ICP/DOCUMENTATION.md`](../ICP/DOCUMENTATION.md) |
 | `client_growth_project/` | Active | Client Growth Dashboard, Early Signal Prediction, ICP Growth Potential, Excel QA & nested skills | [§9](catalog/projects_map.md#9-client_growth_project) | [`client_growth_project/README.md`](../client_growth_project/README.md) |
 | `Churn Analysis/` | Active (+ Reference) | Fractional-logit seat churn, Warning Signs/Outlook dashboards, stable-seat & 5+ growth (`reference code/` copies `Disengagement/`) | [§10](catalog/projects_map.md#10-churn-analysis) | [`churn_analysis_readout.md`](../Churn%20Analysis/churn_analysis_readout.md) |
 | `Disengagement/` | Exploratory | Engagement EDA + `lifelines` KM/landmark/Cox survival & multi-age growth notebooks | [§11](catalog/projects_map.md#11-disengagement) | [`Disengagement/data_dictionary.md`](../Disengagement/data_dictionary.md) |
@@ -61,7 +61,7 @@ Full cards with inputs, outputs, and CLI commands live in [`catalog/projects_map
 | `Lickimat/` | Client-Specific | Single-client Amazon FBA replenishment POC & 3PL warehouse constraint harness | [§13](catalog/projects_map.md#13-lickimat) | [`Lickimat/README.md`](../Lickimat/README.md) |
 | `Adhoc/` | Exploratory | Last-12m APAC top roles notebook + architectural copy of Account Priority v0.4 | [§14](catalog/projects_map.md#14-adhoc) | [`top_roles_APAC.ipynb`](../Adhoc/Top%20roles%20APAC/top_roles_APAC.ipynb) |
 | `reference_code/` | Active (Mixed) | This Code Reference Hub (`catalog/`), legacy `common/` shims, and UB Reason NLP/LLM project | [§15](catalog/projects_map.md#15-reference_code) | [`reference_code/README.md`](README.md) |
-| `data_engineering/` | Placeholder | Empty folder tree containing only stale `__pycache__/*.pyc` files (0 `.py` files) | [§16](catalog/projects_map.md#16-data_engineering) | [`data_engineering/`](../data_engineering/) |
+| `data_engineering/` | Active | Python rebuilds of 10 Excel workbooks + `hubspot/` email threading, PII scrubbing, labeler, explorer & Tier-1 ML pipeline | [§16](catalog/projects_map.md#16-data_engineering) | [`data_engineering/CATALOG.md`](../data_engineering/CATALOG.md) |
 
 ---
 

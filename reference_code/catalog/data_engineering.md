@@ -18,7 +18,7 @@
 
 Packaged via [pyproject.toml](../../pyproject.toml) (`cloudstaff-dev` v0.1.0, Python `>=3.12`, `uv_build`). Running `uv sync` installs 4 default dependency groups (`dev`, `client-growth`, `nlp`, `browser`); headless Chromium must be installed once separately via `.venv\Scripts\python.exe -m playwright install chromium` (see root [README.md](../../README.md)). On Windows, always invoke `.venv\Scripts\python.exe` directly.
 
-> **Note on top-level `data_engineering/`:** Currently contains zero `.py` files (only empty subdirectories `hubspot/`, `pb4108/` and stale `__pycache__/*.pyc` artifacts). All shared engineering code lives in `src/cloudstaff_dev/`.
+> **Note on top-level `data_engineering/`:** Houses the Python rebuilds of 10 Churn/Ops Excel workbooks ([CATALOG.md](../../data_engineering/CATALOG.md)) and the HubSpot email threading, PII scrubbing, labelling UI, explorer, and Tier-1 ML pipeline ([hubspot/HANDOFF.md](../../data_engineering/hubspot/HANDOFF.md), [DB_BACKFILL_PLAN.md](../../data_engineering/hubspot/DB_BACKFILL_PLAN.md)). Shared installable package code (including `cloudstaff_dev.hubspot_db`) lives in `src/cloudstaff_dev/`.
 
 ### 1.1 `common/` — Shared Platform Primitives
 
@@ -113,7 +113,7 @@ Entry points: [run_pipeline.py](../../Client%20Propensity/run_pipeline.py) (`run
 
 ### 2.2 ICP Analytics (`ICP/icp_pipeline`, Steps 1–6)
 
-Authoritative docs: [ICP/DOCUMENTATION.md](../../ICP/DOCUMENTATION.md) (`icp-v1.0`), [ICP/dashboard/README.md](../../ICP/dashboard/README.md). *(Note: `ICP/` is currently untracked in git.)*
+Authoritative docs: [ICP/DOCUMENTATION.md](../../ICP/DOCUMENTATION.md) (`icp-v1.0`), [ICP/dashboard/README.md](../../ICP/dashboard/README.md).
 Entry points: [ICP/run_pipeline.py](../../ICP/run_pipeline.py), [ICP/config.py](../../ICP/config.py), [ICP/ICP_Analytics.ipynb](../../ICP/ICP_Analytics.ipynb).
 
 1. **Step 1 — [step1_load.py](../../ICP/icp_pipeline/step1_load.py):** Cached Excel reads, MyStaff formatter with automated industry alignment guard (`>=0.60`, fallback to `10052026`), strict 8-step external engagement cleaner (drops duplicate IDs, `CS*`/internal/test/Hub, `bench`, zero-day `start==end`, `end<start`, future starts), and AMER/APAC growth-opportunity `.xlsx` loader.
